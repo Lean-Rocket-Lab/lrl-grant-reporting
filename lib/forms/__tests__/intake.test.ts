@@ -8,6 +8,7 @@ vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusine
 vi.mock('../../audit/log', () => ({ logChange: vi.fn(async () => {}) }));
 vi.mock('../../sync/companyChanged', () => ({ applyCompanyChange: vi.fn(async () => ({ companyId: 'x', stageScore: { ran: true }, down: { contacts: 1 } })) }));
 vi.mock('../../ghl/client', () => ({ ghl: vi.fn() }));
+vi.mock('../../conversions/site', () => ({ reportSiteConversion: vi.fn(async () => ({ status: 'reported', key: 'form:k' })) }));
 
 import { getCatalog } from '../../ghl/catalogCache';
 import { createBusinessRecord } from '../../ghl/businesses';
@@ -15,6 +16,7 @@ import { writeRecordFields } from '../../ghl/writeRecord';
 import { readRecordFields } from '../../ghl/records';
 import { addContactTags, setContactBusiness } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
+import { reportSiteConversion } from '../../conversions/site';
 import { validateIntake, domainOf, processIntake, INTAKE_TAG, type IntakeSubmission } from '../intake';
 
 const def = (key: string, dataType: string, options?: string[]) =>
@@ -94,6 +96,7 @@ describe('processIntake', () => {
     vi.mocked(addContactTags).mockReset();
     vi.mocked(setContactBusiness).mockReset();
     vi.mocked(applyCompanyChange).mockClear();
+    vi.mocked(reportSiteConversion).mockClear();
   });
 
   it('new person, new business: creates both, links them, tags, rescores', async () => {
@@ -105,6 +108,23 @@ describe('processIntake', () => {
     expect(setContactBusiness).toHaveBeenCalledWith('newContact', 'newCo', c);
     expect(addContactTags).toHaveBeenCalledWith('newContact', [INTAKE_TAG], c);
     expect(applyCompanyChange).toHaveBeenCalledWith('newCo', { apply: true, client: c });
+    expect(r.conversion).toEqual({ status: 'reported', key: 'form:k' });
+  });
+
+  it('reports the form_submitted key event with the GA ids the website read', async () => {
+    const c = client();
+    await processIntake(good({ attribution: { ga_client_id: '123.456', ga_session_id: '789', utm_source: 'x' } }), { apply: true, client: c });
+    expect(reportSiteConversion).toHaveBeenCalledWith(
+      { type: 'form_submitted', contactId: 'newContact', formName: 'Website intake', gaClientId: '123.456', gaSessionId: '789' },
+      { client: c },
+    );
+  });
+
+  it('a failed conversion report does not fail the intake', async () => {
+    vi.mocked(reportSiteConversion).mockRejectedValueOnce(new Error('ga down'));
+    const r = await processIntake(good(), { apply: true, client: client() });
+    expect(r.ok).toBe(true);
+    expect(r.conversion).toEqual({ error: 'ga down' });
   });
 
   it("existing contact with a company: updates that company and doesn't relink", async () => {
@@ -143,6 +163,7 @@ describe('processIntake', () => {
     expect(r).toMatchObject({ ok: true, contactId: 'ct1', companyId: 'co1', companyMatchedBy: 'contact' });
     expect(writeRecordFields).not.toHaveBeenCalled();
     expect(addContactTags).not.toHaveBeenCalled();
+    expect(reportSiteConversion).not.toHaveBeenCalled();
   });
 
   it('a failed rescore does not fail the intake', async () => {

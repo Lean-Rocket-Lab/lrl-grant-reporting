@@ -2,7 +2,7 @@
 //
 // Called server-to-server by leanrocketlab.org (never from a browser), so there is no CORS:
 //     POST /api/forms/intake
-//     header  x-webhook-secret: <INTAKE_WEBHOOK_SECRET>
+//     header  x-webhook-secret: <INTAKE_WEBHOOK_SECRET, else COMPANY_CHANGED_WEBHOOK_SECRET>
 //     body    { contact, company, agreement, attribution, turnstileToken }
 // `?dryRun=1` validates and reports what would match/write without writing anything.
 //
@@ -35,7 +35,9 @@ async function turnstileOk(token: unknown, ip: string | undefined): Promise<bool
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
 
-  const secret = process.env.INTAKE_WEBHOOK_SECRET;
+  // The website already holds COMPANY_CHANGED_WEBHOOK_SECRET for /api/company-changed; intake reuses it
+  // unless INTAKE_WEBHOOK_SECRET is set to give this endpoint a key of its own.
+  const secret = process.env.INTAKE_WEBHOOK_SECRET || process.env.COMPANY_CHANGED_WEBHOOK_SECRET;
   const provided = req.headers['x-webhook-secret'];
   if (!secret || typeof provided !== 'string' || !timingSafeEqual(provided, secret)) {
     return res.status(401).json({ error: 'unauthorized' });

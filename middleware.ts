@@ -37,7 +37,7 @@ const SELF_ENFORCING = [
   '/api/profile-sync', // replaced /api/resource-sync 2026-10-23 (Resources moved onto Profiles)
   '/api/readiness-tag',
   '/api/company-changed', // website Readiness Check -> rescore + push company state down (own secret)
-  '/api/forms/intake', // website intake -> contact + company + tag + rescore (INTAKE_WEBHOOK_SECRET)
+  '/api/forms/intake', // website intake -> contact + company + tag + rescore (INTAKE_WEBHOOK_SECRET or COMPANY_CHANGED_WEBHOOK_SECRET)
 ];
 
 /**

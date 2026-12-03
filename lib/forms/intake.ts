@@ -29,10 +29,13 @@ import { readRecordFields } from '../ghl/records';
 import { addContactTags, setContactBusiness } from '../ghl/contacts';
 import { logChange } from '../audit/log';
 import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
+import { reportSiteConversion } from '../conversions/site';
 
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
 export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake submitted';
 export const INTAKE_ACTOR = 'intake';
+/** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
+export const INTAKE_FORM_NAME = 'Website intake';
 
 /**
  * Company fields an intake may write: the company basics plus everything in GHL's "Intake" folder,
@@ -211,6 +214,9 @@ export interface IntakeResult {
   skipped?: Array<{ key: string; reason: string }>;
   tagged?: string;
   followUp?: CompanyChangedResult | { error: string };
+  /** The form_submitted key event (GA4 / LinkedIn / Meta), reported here because no GHL form or
+   *  survey was submitted, so GHL's "Conversion – Form Submitted" workflow never fires. */
+  conversion?: { status: string; key?: string } | { error: string };
 }
 
 export async function processIntake(sub: IntakeSubmission, opts: { apply: boolean; client?: GhlClient } ): Promise<IntakeResult> {
@@ -282,5 +288,17 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     followUp = { error: e?.message ?? 'follow-up failed' };
   }
 
-  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, followUp };
+  let conversion: IntakeResult['conversion'];
+  try {
+    const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
+    const r = await reportSiteConversion(
+      { type: 'form_submitted', contactId, formName: INTAKE_FORM_NAME, gaClientId: gaId('ga_client_id'), gaSessionId: gaId('ga_session_id') },
+      { client },
+    );
+    conversion = { status: r.status, key: r.key };
+  } catch (e: any) {
+    conversion = { error: e?.message ?? 'conversion report failed' };
+  }
+
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, followUp, conversion };
 }
