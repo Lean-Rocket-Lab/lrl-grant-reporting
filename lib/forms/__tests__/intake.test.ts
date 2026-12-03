@@ -1,0 +1,154 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../ghl/catalogCache', () => ({ getCatalog: vi.fn() }));
+vi.mock('../../ghl/businesses', () => ({ createBusinessRecord: vi.fn() }));
+vi.mock('../../ghl/writeRecord', () => ({ writeRecordFields: vi.fn() }));
+vi.mock('../../ghl/records', () => ({ readRecordFields: vi.fn() }));
+vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn() }));
+vi.mock('../../audit/log', () => ({ logChange: vi.fn(async () => {}) }));
+vi.mock('../../sync/companyChanged', () => ({ applyCompanyChange: vi.fn(async () => ({ companyId: 'x', stageScore: { ran: true }, down: { contacts: 1 } })) }));
+vi.mock('../../ghl/client', () => ({ ghl: vi.fn() }));
+
+import { getCatalog } from '../../ghl/catalogCache';
+import { createBusinessRecord } from '../../ghl/businesses';
+import { writeRecordFields } from '../../ghl/writeRecord';
+import { readRecordFields } from '../../ghl/records';
+import { addContactTags, setContactBusiness } from '../../ghl/contacts';
+import { applyCompanyChange } from '../../sync/companyChanged';
+import { validateIntake, domainOf, processIntake, INTAKE_TAG, type IntakeSubmission } from '../intake';
+
+const def = (key: string, dataType: string, options?: string[]) =>
+  [`business.${key}`, { id: key, name: key, fieldKey: `business.${key}`, dataType, options: options?.map((l) => ({ key: l.toLowerCase().replace(/[^a-z0-9]+/g, '_'), label: l })) }];
+const CATALOG: any = {
+  fields: [], folders: [], byId: {},
+  byKey: Object.fromEntries([
+    def('name', 'TEXT'), def('website', 'TEXT'), def('description', 'LARGE_TEXT'),
+    def('business_model', 'SINGLE_OPTIONS', ['Developing a product', 'Delivering a service', 'Both']),
+    def('annual_revenue', 'NUMERICAL'), def('date_of_incorporation', 'DATE'),
+    def('independent_validation_company', 'MULTIPLE_OPTIONS', ['None', 'Grant', 'Award']),
+    def('date_of_initial_intake', 'DATE'), def('county', 'SINGLE_OPTIONS', ['Jackson']),
+  ]),
+};
+
+const good = (over: Partial<IntakeSubmission> = {}): IntakeSubmission => ({
+  contact: { firstName: 'Ada', lastName: 'Lovelace', email: 'Ada@Example.org' },
+  company: { name: 'Analytical Engines', website: 'https://www.engines.example', business_model: 'Delivering a service', annual_revenue: '$40,000', date_of_incorporation: '2019-01-19', independent_validation_company: ['Grant'] },
+  agreement: { accepted: true, name: 'Ada Lovelace' },
+  ...over,
+});
+
+describe('validateIntake', () => {
+  it('turns labels into option keys, money into numbers, and keeps dates', () => {
+    const { values, errors } = validateIntake(good(), CATALOG);
+    expect(errors).toEqual([]);
+    expect(values).toMatchObject({ business_model: 'delivering_a_service', annual_revenue: 40000, date_of_incorporation: '2019-01-19', independent_validation_company: ['grant'] });
+  });
+
+  it('reports an option that does not exist instead of dropping it', () => {
+    const { errors } = validateIntake(good({ company: { name: 'X', business_model: 'Something else' } }), CATALOG);
+    expect(errors).toEqual([{ field: 'company.business_model', message: expect.stringContaining('not one of the options') }]);
+  });
+
+  it('rejects fields outside the intake allowlist, including enricher-owned ones', () => {
+    const { errors } = validateIntake(good({ company: { name: 'X', county: 'Jackson', trl_current: 9 } as any }), CATALOG);
+    expect(errors.map((e) => e.field)).toEqual(['company.county', 'company.trl_current']);
+  });
+
+  it('requires name, a valid email, company name and the agreement', () => {
+    const { errors } = validateIntake({ contact: { firstName: '', lastName: 'L', email: 'nope' }, company: {} } as any, CATALOG);
+    expect(errors.map((e) => e.field)).toEqual(['contact.firstName', 'contact.email', 'agreement', 'company.name']);
+  });
+
+  it('rejects bad numbers and dates', () => {
+    const { errors } = validateIntake(good({ company: { name: 'X', annual_revenue: 'lots', date_of_incorporation: '19/01/2019' } }), CATALOG);
+    expect(errors.map((e) => e.field)).toEqual(['company.annual_revenue', 'company.date_of_incorporation']);
+  });
+});
+
+describe('domainOf', () => {
+  it('normalises a website to its bare domain', () => {
+    expect(domainOf('https://www.Example.com/about')).toBe('example.com');
+    expect(domainOf('drwscreations.com')).toBe('drwscreations.com');
+    expect(domainOf('n/a')).toBeNull();
+    expect(domainOf('')).toBeNull();
+  });
+});
+
+describe('processIntake', () => {
+  /** A fake GHL: contact lookup by email + the company list search. */
+  const client = (opts: { contact?: any; companies?: any[] } = {}) => ({
+    locationId: 'loc1',
+    request: vi.fn(async ({ path, method }: any) => {
+      if (path === '/contacts/search/duplicate') return { contact: opts.contact ?? null };
+      if (path === '/contacts/' && method === 'POST') return { contact: { id: 'newContact' } };
+      if (path === '/objects/business/records/search') return { records: opts.companies ?? [] };
+      throw new Error(`unexpected ${method ?? 'GET'} ${path}`);
+    }),
+  }) as any;
+
+  beforeEach(() => {
+    vi.mocked(getCatalog).mockResolvedValue(CATALOG);
+    vi.mocked(createBusinessRecord).mockReset().mockResolvedValue({ id: 'newCo', coerced: { properties: { name: 'Analytical Engines' }, modifiers: {}, skipped: [] } } as any);
+    vi.mocked(writeRecordFields).mockReset().mockResolvedValue({ written: ['business.annual_revenue'], skipped: [] });
+    vi.mocked(readRecordFields).mockReset().mockResolvedValue({ get: (k: string) => (k === 'annual_revenue' ? 10 : undefined) } as any);
+    vi.mocked(addContactTags).mockReset();
+    vi.mocked(setContactBusiness).mockReset();
+    vi.mocked(applyCompanyChange).mockClear();
+  });
+
+  it('new person, new business: creates both, links them, tags, rescores', async () => {
+    const c = client();
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ ok: true, contactId: 'newContact', contactCreated: true, companyId: 'newCo', companyMatchedBy: 'created', tagged: INTAKE_TAG });
+    expect(createBusinessRecord).toHaveBeenCalledWith(expect.objectContaining({ name: 'Analytical Engines', date_of_initial_intake: expect.any(String) }), CATALOG.byKey, c);
+    expect(c.request).toHaveBeenCalledWith(expect.objectContaining({ method: 'POST', path: '/contacts/', body: expect.objectContaining({ email: 'ada@example.org' }) }));
+    expect(setContactBusiness).toHaveBeenCalledWith('newContact', 'newCo', c);
+    expect(addContactTags).toHaveBeenCalledWith('newContact', [INTAKE_TAG], c);
+    expect(applyCompanyChange).toHaveBeenCalledWith('newCo', { apply: true, client: c });
+  });
+
+  it("existing contact with a company: updates that company and doesn't relink", async () => {
+    const c = client({ contact: { id: 'ct1', businessId: 'co1' } });
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ contactId: 'ct1', contactCreated: false, companyId: 'co1', companyMatchedBy: 'contact' });
+    expect(createBusinessRecord).not.toHaveBeenCalled();
+    expect(writeRecordFields).toHaveBeenCalledWith('business', 'co1', expect.objectContaining({ 'business.annual_revenue': 40000, 'business.date_of_initial_intake': expect.any(String) }), CATALOG, c);
+    expect(setContactBusiness).not.toHaveBeenCalled();
+  });
+
+  it('matches an existing company by website domain and links the contact to it', async () => {
+    const c = client({ companies: [{ id: 'coX', properties: { website: 'other.example' } }, { id: 'coE', properties: { website: 'http://engines.example/' } }] });
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ companyId: 'coE', companyMatchedBy: 'domain' });
+    expect(setContactBusiness).toHaveBeenCalledWith('newContact', 'coE', c);
+  });
+
+  it('never matches on a free-mail or social domain', async () => {
+    const c = client({ companies: [{ id: 'coG', properties: { website: 'gmail.com' } }] });
+    const r = await processIntake(good({ company: { name: 'Solo', website: 'gmail.com' } }), { apply: true, client: c });
+    expect(r.companyMatchedBy).toBe('created');
+  });
+
+  it('returns field errors and writes nothing when validation fails', async () => {
+    const c = client();
+    const r = await processIntake(good({ company: { name: 'X', business_model: 'nope' } }), { apply: true, client: c });
+    expect(r.ok).toBe(false);
+    expect(c.request).not.toHaveBeenCalled();
+    expect(addContactTags).not.toHaveBeenCalled();
+  });
+
+  it('dry run reports the match and writes nothing', async () => {
+    const c = client({ contact: { id: 'ct1', businessId: 'co1' } });
+    const r = await processIntake(good(), { apply: false, client: c });
+    expect(r).toMatchObject({ ok: true, contactId: 'ct1', companyId: 'co1', companyMatchedBy: 'contact' });
+    expect(writeRecordFields).not.toHaveBeenCalled();
+    expect(addContactTags).not.toHaveBeenCalled();
+  });
+
+  it('a failed rescore does not fail the intake', async () => {
+    vi.mocked(applyCompanyChange).mockRejectedValueOnce(new Error('anthropic down'));
+    const r = await processIntake(good(), { apply: true, client: client() });
+    expect(r.ok).toBe(true);
+    expect(r.followUp).toEqual({ error: 'anthropic down' });
+  });
+});
