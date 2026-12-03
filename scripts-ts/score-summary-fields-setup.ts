@@ -21,20 +21,21 @@ for (const l of (() => { try { return readFileSync(join(process.cwd(), '.env.loc
 process.env.GHL_TARGET = process.argv.includes('--live') ? 'live' : 'sandbox';
 const APPLY = process.argv.includes('--apply');
 
-type Spec = { key: string; name: string; type: string; options?: string[] };
+/** `anchor`: an existing field whose folder the new field joins (matches the live layout). */
+type Spec = { key: string; name: string; type: string; anchor: string };
 
 /** New company fields. Numbers, so GHL smart lists and emails can filter and compare them. */
 export const NEW_FIELDS: Spec[] = [
-  { key: 'trl_initial', name: 'TRL Initial', type: 'NUMERICAL' },
-  { key: 'mrl_initial', name: 'MRL Initial', type: 'NUMERICAL' },
-  { key: 'crl_initial', name: 'CRL Initial', type: 'NUMERICAL' },
-  { key: 'msrl_initial', name: 'MSRL Initial', type: 'NUMERICAL' },
-  { key: 'trl_advancement', name: 'TRL Advancement', type: 'NUMERICAL' },
-  { key: 'mrl_advancement', name: 'MRL Advancement', type: 'NUMERICAL' },
-  { key: 'crl_advancement', name: 'CRL Advancement', type: 'NUMERICAL' },
-  { key: 'msrl_advancement', name: 'MSRL Advancement', type: 'NUMERICAL' },
-  { key: 'date_of_initial_assessment', name: 'Date of Initial Assessment', type: 'DATE' },
-  { key: 'latest_rescore_date', name: 'Latest Rescore Date', type: 'DATE' },
+  { key: 'trl_initial', name: '[AI] TRL Initial', type: 'NUMERICAL', anchor: 'trl_current' },
+  { key: 'mrl_initial', name: '[AI] MRL Initial', type: 'NUMERICAL', anchor: 'trl_current' },
+  { key: 'crl_initial', name: '[AI] CRL Initial', type: 'NUMERICAL', anchor: 'trl_current' },
+  { key: 'msrl_initial', name: 'MSRL Initial', type: 'NUMERICAL', anchor: 'msrl_current' },
+  { key: 'trl_advancement', name: '[AI] TRL Advancement', type: 'NUMERICAL', anchor: 'trl_current' },
+  { key: 'mrl_advancement', name: '[AI] MRL Advancement', type: 'NUMERICAL', anchor: 'trl_current' },
+  { key: 'crl_advancement', name: '[AI] CRL Advancement', type: 'NUMERICAL', anchor: 'trl_current' },
+  { key: 'msrl_advancement', name: 'MSRL Advancement', type: 'NUMERICAL', anchor: 'msrl_current' },
+  { key: 'date_of_initial_assessment', name: '[AI] Date of Initial Assessment', type: 'DATE', anchor: 'trl_current' },
+  { key: 'latest_rescore_date', name: '[AI] Latest Rescore Date', type: 'DATE', anchor: 'trl_current' },
 ];
 
 /** Already in live GHL; reported so a sandbox that lacks them is obvious. */
@@ -60,9 +61,11 @@ async function main() {
   for (const k of EXISTING_FIELDS) console.log(`  ${byBare.has(k) ? 'exists ' : 'MISSING'}  ${k}`);
   console.log('');
 
-  // Put new fields next to trl_current when it exists, otherwise in a "Client Scores" folder.
-  let parentId: string | undefined = byBare.get('trl_current')?.parentId;
-  if (!parentId) {
+  // Each new field joins the folder of its matching *_current field (tech scores in "Business Stage
+  // Tracking", MSRL in "Main Street Readiness (MSRL)" on live); a "Client Scores" folder is the fallback.
+  // GHL's API can't set a field's position, so the order inside a folder is arranged in the GHL UI.
+  let parentId: string | undefined;
+  if (!byBare.get('trl_current')?.parentId) {
     const existing = (cat.folders ?? []).find((f: any) => f.name === FOLDER);
     if (existing) parentId = existing.id;
     else if (!APPLY) console.log(`  CREATE   folder "${FOLDER}"`);
@@ -81,9 +84,10 @@ async function main() {
       continue;
     }
     if (!APPLY) { console.log(`  CREATE   ${f.key} ${f.type}`); continue; }
-    if (!parentId) { console.log(`  !! no folder to place ${f.key} in`); continue; }
+    const folder = byBare.get(f.anchor)?.parentId ?? parentId;
+    if (!folder) { console.log(`  !! no folder to place ${f.key} in`); continue; }
     try {
-      const id = await createObjectField({ objectKey: 'business', parentId, bareKey: f.key, name: f.name, dataType: f.type, showInForms: false }, c);
+      const id = await createObjectField({ objectKey: 'business', parentId: folder, bareKey: f.key, name: f.name, dataType: f.type, showInForms: false }, c);
       console.log(`  CREATED  ${f.key} ${id}`);
     } catch (e: any) {
       console.log(`  FAILED   ${f.key}: ${e?.message ?? e} ${JSON.stringify(e?.body ?? '')}`);
