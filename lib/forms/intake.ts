@@ -49,6 +49,8 @@ export const INTAKE_COMPANY_FIELDS: ReadonlySet<string> = new Set([
   'success_next_12mo', 'biggest_challenge', 'supported_by_lrl_18mo', 'minority_owned', 'women_owned',
   'veteran_owned', 'disabled_owned', 'patents', 'tech_product_state', 'mfg_method', 'mfg_partner_status',
   'paying_customers', 'selling_stage', 'product_market_fit', 'independent_validation_company',
+  // Readiness Check questions the intake page also asks
+  'financial_statements_access', 'physical_footprint',
   // MSRL owner questions (company-only, no sync rows)
   'msrl_owner_path', 'msrl_owner_goals',
 ]);
