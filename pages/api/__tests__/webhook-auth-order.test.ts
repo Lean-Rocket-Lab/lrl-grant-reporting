@@ -24,6 +24,7 @@ const SELF_ENFORCING = [
   'opportunity-sync.ts',
   'profile-sync.ts',
   'readiness-tag.ts',
+  'company-changed.ts',
 ];
 
 const API_DIR = join(process.cwd(), 'pages', 'api');

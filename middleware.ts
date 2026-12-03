@@ -36,6 +36,7 @@ const SELF_ENFORCING = [
   '/api/opportunity-sync',
   '/api/profile-sync', // replaced /api/resource-sync 2026-10-23 (Resources moved onto Profiles)
   '/api/readiness-tag',
+  '/api/company-changed', // website Readiness Check -> rescore + push company state down (own secret)
 ];
 
 /**
