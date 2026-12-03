@@ -53,6 +53,13 @@ export async function classifyJson<T = any>(opts: {
     messages: [{ role: 'user', content: opts.user }],
     output_config: { format: { type: 'json_schema', schema: opts.schema } },
   } as any);
+  // A cut-off response is the usual cause of an empty or unparseable answer (thinking counts against
+  // max_tokens), and it used to be invisible. Say so, so the caller's "no result" has a reason.
+  if (res.stop_reason === 'max_tokens') {
+    console.warn(
+      `classifyJson: ${model} hit max_tokens (${opts.maxTokens ?? 512}) after ${res.usage?.output_tokens} output tokens; raise maxTokens`,
+    );
+  }
   const block = res.content.find((b: any) => b.type === 'text') as { text: string } | undefined;
   if (!block?.text) return null;
   try {

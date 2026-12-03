@@ -391,9 +391,11 @@ export interface ScoreCompanyOptions {
   prior?: PriorAssessment | null;
   /** Model override (default SCORING_MODEL). */
   model?: string;
-  /** Max output tokens (default 4000). The both-path emits two full rationales (~2100 tokens typically,
-   *  but output length varies run-to-run since Sonnet 5 dropped `temperature`); too low a cap truncates
-   *  the structured output to empty and the run drops the company. Only generated tokens are billed. */
+  /** Max output tokens (default 20000). Sonnet 5 thinks before it answers and thinking counts against
+   *  this cap: a service-path company measured 11,774 tokens (2026-12-03), of which the JSON was ~1,000.
+   *  At the old 5000 the model spent the whole budget thinking and returned NO text, so the company was
+   *  silently dropped ("scorer returned no result"). Only generated tokens are billed. Keep it under
+   *  ~21,000: above that the SDK refuses a non-streaming request. */
   maxTokens?: number;
 }
 
@@ -416,7 +418,7 @@ export async function scoreCompany(opts: ScoreCompanyOptions): Promise<StageScor
     user,
     schema,
     model,
-    maxTokens: opts.maxTokens ?? 5000,
+    maxTokens: opts.maxTokens ?? 20000,
   });
   const msrlCtx: MsrlContext = {
     statedPath: normalizePath(opts.field('business.msrl_owner_path')),

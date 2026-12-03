@@ -37,3 +37,20 @@ also has a down row (checked 2026-12-03). `msrl_owner_path`, `msrl_owner_goals`,
 - Page loads Veriti with all answers pre-selected (local dev, read only).
 - Scorer preview with `paying_customers` 1-5 → 6-25: TRL 7 / MRL 1 / CRL 3, no change (selling stage
   "LOIs or design partners, no paid usage" outranks the customer count).
+
+## Live test, 2026-12-03 (test company, since deleted)
+
+Saved from leanrocketlab.org/readiness-check on a service-path test company:
+
+- 15 answers landed on the company with the right keys, numbers and multi-select values.
+- Change log has the client edit (`readiness-check:contact:<id>`, trigger `webhook:company-changed`).
+- `company-to-contacts` brought the contact up to date about a minute later.
+- **The rescore produced nothing at first** ("scorer returned no result"). Cause: `scoreCompany` capped
+  output at 5000 tokens, and Sonnet 5's thinking counts against that cap. The service-path input used
+  11,774 tokens, so the model ran out before writing any JSON. Default raised to 20000 and
+  `classifyJson` now warns when a call stops on `max_tokens`. With the fix, run locally against live:
+  stage record created (MSRL 1-G, D1/M3/O3), rationale written to the company and pushed to the contact.
+- **Not deployed until this fix is pushed.** Until then service-path rescores can silently drop.
+
+Still open: `msrl` / `msrl_label` on the stage record have no mapping to `msrl_current` /
+`msrl_label_current` on the company, so a service-path client sees no score at the top of the page.
