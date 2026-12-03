@@ -26,6 +26,7 @@ const SELF_ENFORCING = [
   'readiness-tag.ts',
   'company-changed.ts',
   'forms/intake.ts',
+  'forms/readiness.ts',
 ];
 
 const API_DIR = join(process.cwd(), 'pages', 'api');

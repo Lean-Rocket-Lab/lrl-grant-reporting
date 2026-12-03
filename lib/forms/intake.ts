@@ -97,9 +97,27 @@ export function validateIntake(sub: IntakeSubmission, catalog: CustomFieldCatalo
   const company = sub?.company ?? {};
   if (!str(company.name)) errors.push({ field: 'company.name', message: 'Company name is required.' });
 
+  const checked = validateCompanyAnswers(company, INTAKE_COMPANY_FIELDS, catalog);
+  Object.assign(values, checked.values);
+  errors.push(...checked.errors);
+  return { values, errors };
+}
+
+/**
+ * Pure: check company answers (bare `business` field key → answer) against an allowlist and the live
+ * catalog. Returns the values in the form GHL stores them (option KEYS, numbers, YYYY-MM-DD) and every
+ * problem found, keyed `company.<field>`. Empty answers are skipped, never written as blanks.
+ */
+export function validateCompanyAnswers(
+  company: Record<string, unknown>,
+  allowlist: ReadonlySet<string>,
+  catalog: CustomFieldCatalog,
+): { values: Record<string, unknown>; errors: FieldError[] } {
+  const values: Record<string, unknown> = {};
+  const errors: FieldError[] = [];
   for (const [key, raw] of Object.entries(company)) {
     if (raw == null || raw === '' || (Array.isArray(raw) && raw.length === 0)) continue;
-    if (!INTAKE_COMPANY_FIELDS.has(key)) { errors.push({ field: `company.${key}`, message: 'Not an intake field.' }); continue; }
+    if (!allowlist.has(key)) { errors.push({ field: `company.${key}`, message: 'Not a field this form can change.' }); continue; }
     const def: CustomFieldDef | undefined = catalog.byKey[`business.${key}`];
     if (!def) { errors.push({ field: `company.${key}`, message: 'Field not found in GHL.' }); continue; }
     const bad = (message: string) => errors.push({ field: `company.${key}`, message });

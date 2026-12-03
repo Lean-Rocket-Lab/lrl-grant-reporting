@@ -38,6 +38,7 @@ const SELF_ENFORCING = [
   '/api/readiness-tag',
   '/api/company-changed', // website Readiness Check -> rescore + push company state down (own secret)
   '/api/forms/intake', // website intake -> contact + company + tag + rescore (INTAKE_WEBHOOK_SECRET or COMPANY_CHANGED_WEBHOOK_SECRET)
+  '/api/forms/readiness', // website Readiness Check -> read/write company answers + rescore (COMPANY_CHANGED_WEBHOOK_SECRET)
 ];
 
 /**
