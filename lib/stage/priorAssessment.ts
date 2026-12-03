@@ -85,7 +85,7 @@ function fromContactFields(get: (k: string) => unknown): PriorAssessment | null 
 }
 
 /** Collect the stage-record ids linked to a company (both relation orientations tolerated). */
-async function stageRecordIds(companyId: string, assocId: string, client: GhlClient): Promise<string[]> {
+export async function stageRecordIds(companyId: string, assocId: string, client: GhlClient): Promise<string[]> {
   const rels = await getRelations(companyId, assocId, client);
   const ids: string[] = [];
   for (const r of rels) {

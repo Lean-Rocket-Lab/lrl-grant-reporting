@@ -12,10 +12,10 @@
 //        --paths service,both (route filter; the MSRL baseline)
 //        --only id,id  --concurrency N (default 2)  --resume (checkpoint)  --initial-only  --model <id>
 //        --gated (only (re)score companies whose inputs changed since last score — the nightly cost guard)
-//        --no-propagate (skip pushing scores up to company *_current after each write; propagation is on
+//        --no-propagate (skip the company score summary after each write; the summary is on
 //                        by default when applying)
-// On apply, each write: sets the input fingerprint (enricher_state) + logs to the change_log + propagates
-//        scores to the company's *_current fields (business_stage → business) — same as the real-time trigger.
+// On apply, each write: sets the input fingerprint (enricher_state) + logs to the change_log + recomputes
+//        the company score summary (lib/stage/companySummary.ts) — same as the real-time trigger.
 // Routing: business.business_model → tech / service / both (see lib/stage/scoreCompany.routePath).
 //        Companies with no recognized business_model are SKIPPED and reported.
 // ACCEPTANCE: the dry-run CSV shows the company's PRIOR scores (from a stage record, or — before the
@@ -78,7 +78,7 @@ function agree(prior: number | null | undefined, next: number | null | undefined
   const { getCompanyStageContext, getStageAssociationId, STAGE_OBJECT } = await import('../lib/stage/priorAssessment');
   const { createStageRecord, updateStageRecord } = await import('../lib/stage/writeStageRecord');
   const { claimStageDay, publishStageDay, abandonStageDay } = await import('../lib/stage/stageDayClaim');
-  const { propagateCurrentScoring } = await import('../lib/stage/propagateScoring');
+  const { updateCompanyScoreSummary } = await import('../lib/stage/companySummary');
   const { STAGE_SCORER_NAME } = await import('../lib/stage/trigger');
   const { fingerprint, getEnricherState, setEnricherState } = await import('../lib/enrichment/stateStore');
   const { logChange } = await import('../lib/audit/log');
@@ -93,8 +93,8 @@ function agree(prior: number | null | undefined, next: number | null | undefined
   const paths = arg('paths')?.split(',').map((s) => s.trim()).filter(Boolean);
   const initialOnly = flag('initial-only');
   const model = arg('model') ?? SCORING_MODEL;
-  // After each write, push the new scores up to the company's *_current fields (business_stage →
-  // business), same as the real-time trigger. On by default when applying; --no-propagate to skip.
+  // After each write, recompute the company score summary from its stage history, same as the
+  // real-time trigger. On by default when applying; --no-propagate to skip.
   const doPropagate = apply && !flag('no-propagate');
   // --gated: only (re)score a company when its scoring inputs changed since the last score (same
   // input-fingerprint gate as the real-time trigger). The nightly sweep runs gated so a clean night
@@ -200,17 +200,19 @@ function agree(prior: number | null | undefined, next: number | null | undefined
       let recordId = ctx.todayRecordId ?? '';
       if (apply) {
         const propsInput = { score, name, rescoreDate: today };
+        let writtenProps: Record<string, unknown> = {};
         // Same (company, day) claim the webhook path takes. This runner is sequential per company so
         // it never raced ITSELF — but it runs with --concurrency, and more importantly a webhook
         // delivery can land mid-run for a company this loop is already scoring. One claim covers both.
         const claim = await claimStageDay(co.id, today, ctx.todayRecordId);
         const action: 'create' | 'update' = claim.action === 'update' ? 'update' : 'create';
         if (claim.action === 'update' && claim.recordId) {
-          await updateStageRecord(claim.recordId, propsInput, { catalog: stageCatalog, client });
+          const upd = await updateStageRecord(claim.recordId, propsInput, { catalog: stageCatalog, client });
           recordId = claim.recordId;
+          writtenProps = upd.properties;
           stats.updated++;
         } else {
-          let res: { recordId: string };
+          let res: { recordId: string; properties: Record<string, unknown> };
           try {
             res = await createStageRecord(propsInput, { catalog: stageCatalog, assocId: assocId!, companyId: co.id, client });
           } catch (e) {
@@ -219,6 +221,7 @@ function agree(prior: number | null | undefined, next: number | null | undefined
           }
           await publishStageDay(co.id, today, res.recordId).catch(() => {});
           recordId = res.recordId;
+          writtenProps = res.properties;
           stats.created++;
         }
         // Remember the inputs we just scored, so a gated re-run (nightly / real-time) skips this
@@ -246,11 +249,15 @@ function agree(prior: number | null | undefined, next: number | null | undefined
             applied: true,
           });
         } catch { /* best-effort */ }
-        // Propagate the scores up to the company's *_current fields. Non-fatal: keep the score even if
-        // propagation fails (it's best-effort and the nightly reconcile will reconcile contacts anyway).
+        // Recompute the company score summary (current/initial/advancement/dates) from the full stage
+        // history. Non-fatal: keep the score even if the summary write fails.
         if (doPropagate && recordId) {
-          try { await propagateCurrentScoring(recordId, { apply: true, client }); }
-          catch (e: any) { console.warn(`  ⚠️  propagate failed for ${co.id}: ${e?.message ?? e}`); }
+          try {
+            await updateCompanyScoreSummary(co.id, {
+              apply: true, client, assocId,
+              justWritten: { id: recordId, createdAt: new Date().toISOString(), properties: writtenProps },
+            });
+          } catch (e: any) { console.warn(`  ⚠️  score summary failed for ${co.id}: ${e?.message ?? e}`); }
         }
       }
 
