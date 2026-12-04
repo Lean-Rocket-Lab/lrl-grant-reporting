@@ -32,7 +32,7 @@ import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyCh
 import { reportSiteConversion } from '../conversions/site';
 
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
-export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake submitted';
+export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake_submitted';
 export const INTAKE_ACTOR = 'intake';
 /** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
 export const INTAKE_FORM_NAME = 'Website intake';
