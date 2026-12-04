@@ -23,7 +23,7 @@ import { buildInputBlob, labelResolvingAccessor, PATH_DIMENSIONS, SCORING_INPUT_
 import { getCompanyStageContext, getStageAssociationId, STAGE_OBJECT } from './priorAssessment';
 import { createStageRecord, updateStageRecord } from './writeStageRecord';
 import { claimStageDay, publishStageDay, abandonStageDay, todayStageRecordId } from './stageDayClaim';
-import { propagateCurrentScoring, type PropagateResult } from './propagateScoring';
+import { updateCompanyScoreSummary, type SummaryResult } from './companySummary';
 import { fingerprint, getEnricherState, setEnricherState } from '../enrichment/stateStore';
 import { logChange } from '../audit/log';
 import type { ChangeLogFieldChange } from '../audit/types';
@@ -60,7 +60,8 @@ export interface StageTriggerResult {
   recordId?: string;
   scores?: { trl?: number; mrl?: number; crl?: number; msrl?: number; msrlLabel?: string };
   /** Result of pushing the new scores up to the company's *_current fields (apply path only). */
-  propagated?: PropagateResult | { error: string };
+  /** The company score summary written after the stage record (current/initial/advancement). */
+  summary?: SummaryResult | { error: string };
 }
 
 export interface StageTriggerOptions {
@@ -155,15 +156,18 @@ export async function runStageScoreTrigger(companyId: string, opts: StageTrigger
   const logScore = (recordId: string, action: 'create' | 'update') =>
     logChange({ objectType: STAGE_OBJECT, recordId, recordLabel: name, actorKind: 'scorer', actorName: STAGE_SCORER_NAME, action, changes: logFields, method: 'ai', rationale, applied: true });
 
-  // Push the new scores up to the company's *_current fields (business_stage → business). Best-effort:
-  // a propagation failure must never fail the score write. Contacts are intentionally NOT written here
-  // — the nightly company-to-contacts reconcile carries *_current down, keeping contact writes off the
-  // real-time webhook path (loop-lock safety).
-  const propagate = async (recordId: string): Promise<PropagateResult | { error: string }> => {
+  // Recompute the company's score summary (*_current, *_initial, *_advancement, dates) from its whole
+  // stage history. Best-effort: a summary failure must never fail the score write. Contacts are never
+  // written; GHL reads scores off the contact's associated company. `justWritten` covers the ~12s
+  // relation-index lag on a brand-new record.
+  const summarize = async (recordId: string, properties: Record<string, unknown>): Promise<SummaryResult | { error: string }> => {
     try {
-      return await propagateCurrentScoring(recordId, { apply: true, client });
+      return await updateCompanyScoreSummary(companyId, {
+        apply: true, client, assocId,
+        justWritten: { id: recordId, createdAt: new Date().toISOString(), properties },
+      });
     } catch (e: any) {
-      return { error: e?.message ?? 'current-scoring propagation failed' };
+      return { error: e?.message ?? 'company score summary failed' };
     }
   };
 
@@ -176,14 +180,14 @@ export async function runStageScoreTrigger(companyId: string, opts: StageTrigger
   // ended up with duplicates between 08-11 and 08-27. The claim closes the window; see stageDayClaim.
   const claim = await claimStageDay(companyId, today, ctx.todayRecordId);
   if (claim.action === 'update' && claim.recordId) {
-    await updateStageRecord(claim.recordId, propsInput, { catalog: await getCatalog(STAGE_OBJECT, { client }), client });
+    const upd = await updateStageRecord(claim.recordId, propsInput, { catalog: await getCatalog(STAGE_OBJECT, { client }), client });
     await setEnricherState(companyId, { scoreInputHash: inputHash });
     await logScore(claim.recordId, 'update');
-    const propagated = await propagate(claim.recordId);
-    return { ran: true, path, action: 'updated', recordId: claim.recordId, scores, propagated };
+    const summary = await summarize(claim.recordId, upd.properties);
+    return { ran: true, path, action: 'updated', recordId: claim.recordId, scores, summary };
   }
   if (!assocId) return { ran: false, reason: 'company_business_stage association not found' };
-  let res: { recordId: string };
+  let res: { recordId: string; properties: Record<string, unknown> };
   try {
     res = await createStageRecord(propsInput, { catalog: await getCatalog(STAGE_OBJECT, { client }), assocId, companyId, client });
   } catch (e) {
@@ -195,6 +199,6 @@ export async function runStageScoreTrigger(companyId: string, opts: StageTrigger
   await publishStageDay(companyId, today, res.recordId).catch(() => {});
   await setEnricherState(companyId, { scoreInputHash: inputHash });
   await logScore(res.recordId, 'create');
-  const propagated = await propagate(res.recordId);
-  return { ran: true, path, action: 'created', recordId: res.recordId, scores, propagated };
+  const summary = await summarize(res.recordId, res.properties);
+  return { ran: true, path, action: 'created', recordId: res.recordId, scores, summary };
 }
