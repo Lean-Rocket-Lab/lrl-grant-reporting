@@ -42,6 +42,8 @@ const SCORE_FIELDS = ['trl_current', 'mrl_current', 'crl_current', 'msrl_current
 const str = (v: unknown) => (v == null ? '' : String(v).trim());
 
 export interface ReadinessCompany {
+  /** The company the answers belong to: the contact's primary company. */
+  companyId: string;
   companyName: string;
   firstName: string;
   /** Stored values for READINESS_COMPANY_FIELDS: option key(s), numbers, text. Missing = unanswered. */
@@ -49,17 +51,21 @@ export interface ReadinessCompany {
   scores: { trl: string; mrl: string; crl: string; msrl: string };
 }
 
-/** The company, but only when `contactId` is a contact whose primary company it is. */
+/**
+ * The contact's primary company. With `companyId` (the older two-id link) it must be that company;
+ * without it (a `#c={{contact.id}}` link from a GHL email) the company is taken from the contact.
+ */
 export async function loadLinked(
   contactId: string,
-  companyId: string,
+  companyId: string | null | undefined,
   client: GhlClient,
-): Promise<{ firstName: string; record: RecordFields } | null> {
+): Promise<{ firstName: string; companyId: string; record: RecordFields } | null> {
   const contact: any = await getContact(contactId, client).catch(() => null);
-  if (!contact || contact.businessId !== companyId) return null;
-  const record = await readRecordFields('business', companyId, client).catch(() => null);
+  const primary = str(contact?.businessId);
+  if (!contact || !primary || (companyId && primary !== companyId)) return null;
+  const record = await readRecordFields('business', primary, client).catch(() => null);
   if (!record || record.get('name') === undefined) return null;
-  return { firstName: str(contact.firstName), record };
+  return { firstName: str(contact.firstName), companyId: primary, record };
 }
 
 function answersOf(record: RecordFields): Record<string, unknown> {
@@ -71,11 +77,12 @@ function answersOf(record: RecordFields): Record<string, unknown> {
   return out;
 }
 
-export async function readReadiness(contactId: string, companyId: string, client: GhlClient = ghl()): Promise<ReadinessCompany | null> {
+export async function readReadiness(contactId: string, companyId: string | null | undefined, client: GhlClient = ghl()): Promise<ReadinessCompany | null> {
   const linked = await loadLinked(contactId, companyId, client);
   if (!linked) return null;
   const r = linked.record;
   return {
+    companyId: linked.companyId,
     companyName: str(r.get('name')),
     firstName: linked.firstName,
     answers: answersOf(r),
@@ -111,13 +118,14 @@ export interface ReadinessSaveResult {
 
 export async function saveReadiness(
   contactId: string,
-  companyId: string,
+  linkCompanyId: string | null | undefined,
   answers: Record<string, unknown>,
   opts: { apply: boolean; client?: GhlClient },
 ): Promise<ReadinessSaveResult> {
   const client = opts.client ?? ghl();
-  const linked = await loadLinked(contactId, companyId, client);
+  const linked = await loadLinked(contactId, linkCompanyId, client);
   if (!linked) return { ok: false, reason: 'not-linked' };
+  const companyId = linked.companyId;
 
   const catalog = await getCatalog('business', { client });
   const { values, errors } = validateCompanyAnswers(answers ?? {}, READINESS_COMPANY_FIELDS, catalog);

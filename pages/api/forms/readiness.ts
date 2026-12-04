@@ -3,12 +3,14 @@
 // Called server-to-server by leanrocketlab.org (never from a browser):
 //     POST /api/forms/readiness
 //     header  x-webhook-secret: <COMPANY_CHANGED_WEBHOOK_SECRET>   (the key the website already holds)
-//     body    { action: 'read', contactId, companyId }
-//           | { action: 'save', contactId, companyId, answers: { <business field key>: value } }
+//     body    { action: 'read', contactId, companyId? }
+//           | { action: 'save', contactId, companyId?, answers: { <business field key>: value } }
+// companyId is optional: without it the contact's primary company is used (links from GHL emails
+// can only carry {{contact.id}}). With it, it must be that primary company.
 // `?dryRun=1` on a save validates and reports what would change without writing.
 //
 // Responses:
-//   read  200 { company }            · 404 the contact/company pair doesn't check out
+//   read  200 { company }  (company.companyId is the company used) · 404 no such contact/company
 //   save  200 { ok, changed, rescoring } · 404 pair doesn't check out · 422 { errors:[{field,message}] }
 //   401 bad secret · 400 bad ids · 500 GHL failure
 //
@@ -34,7 +36,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const b: any = req.body ?? {};
   const contactId = typeof b.contactId === 'string' ? b.contactId : '';
   const companyId = typeof b.companyId === 'string' ? b.companyId : '';
-  if (!ID.test(contactId) || !ID.test(companyId)) return res.status(400).json({ error: 'contactId and companyId required' });
+  if (!ID.test(contactId) || (companyId && !ID.test(companyId))) return res.status(400).json({ error: 'contactId required' });
 
   try {
     if (b.action === 'read') {

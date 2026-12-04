@@ -61,6 +61,18 @@ describe('readReadiness', () => {
     expect(r!.answers).toEqual({ annual_revenue: 10000, paying_customers: '1_5', financial_statements_access: ['profit_loss'] });
   });
 
+  it('finds the company from the contact when the link has only the contact id', async () => {
+    const r = await readReadiness('ct1', '', client);
+    expect(r).toMatchObject({ companyId: 'co1', companyName: 'ZZ Test Co' });
+    expect(readRecordFields).toHaveBeenCalledWith('business', 'co1', client);
+  });
+
+  it('refuses a contact with no company', async () => {
+    vi.mocked(getContact).mockResolvedValue({ id: 'ct1', firstName: 'Ada' } as any);
+    expect(await readReadiness('ct1', undefined, client)).toBeNull();
+    expect(readRecordFields).not.toHaveBeenCalled();
+  });
+
   it("refuses a contact whose primary company is a different one", async () => {
     vi.mocked(getContact).mockResolvedValue({ id: 'ct1', businessId: 'other' } as any);
     expect(await readReadiness('ct1', 'co1', client)).toBeNull();
@@ -69,6 +81,13 @@ describe('readReadiness', () => {
 });
 
 describe('saveReadiness', () => {
+  it("saves to the contact's company when the link has only the contact id", async () => {
+    const r = await saveReadiness('ct1', '', { paying_customers: '6_25' }, { apply: true, client });
+    expect(r).toMatchObject({ ok: true, changed: ['paying_customers'] });
+    expect(writeRecordFields).toHaveBeenCalledWith('business', 'co1', { 'business.paying_customers': '6_25' }, CATALOG, client);
+    expect(applyCompanyChange).toHaveBeenCalledWith('co1', { apply: true, client });
+  });
+
   it('writes only what changed, then rescores', async () => {
     const r = await saveReadiness('ct1', 'co1', {
       annual_revenue: '$10,000', paying_customers: '6_25', financial_statements_access: ['balance_sheet', 'profit_loss'], description: '',
