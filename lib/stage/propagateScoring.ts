@@ -2,7 +2,7 @@
 //
 // After the scorer writes/updates a `custom_objects.business_stage` record, the company's
 // `*_current` fields (trl_current, mrl_current, crl_current, msrl_current,
-// msrl_label_current, msrl_next_milestone_current, latest_tech_stage_rationale) should reflect the latest scores so the
+// latest_tech_stage_rationale) should reflect the latest scores so the
 // company record — and the reports/embeds that read it — show current numbers without opening the
 // stage-tracking history.
 //

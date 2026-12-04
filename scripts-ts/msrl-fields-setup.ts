@@ -54,8 +54,6 @@ const INTAKE_FIELDS: Spec[] = [
  *  *_initial / *_advancement: those were retired 2026-08 (portfolio.ts derives them from history). */
 const COMPANY_SCORE_FIELDS: Spec[] = [
   { key: 'msrl_current', name: 'MSRL Current', type: 'NUMERICAL' },
-  { key: 'msrl_label_current', name: 'MSRL Label Current', type: 'TEXT' },
-  { key: 'msrl_next_milestone_current', name: 'MSRL Next Milestone Current', type: 'LARGE_TEXT' },
 ];
 
 /** Readiness-map stop field on the two directory objects (and the contact, while the tagger writes there). */
@@ -180,9 +178,8 @@ async function main() {
     const cf = cFor(f.key);
     console.log(`  UP    contact.${cf ? String(cf.fieldKey).replace(/^contact\./, '') : `?? (${f.name})`}  ->  business.${f.key}`);
   }
-  // Pillar scores and path stay on the stage record only (dropped from the company 2026-12-04).
-  for (const [from, to] of [['msrl', 'msrl_current'], ['msrl_label', 'msrl_label_current'],
-    ['msrl_next_milestone', 'msrl_next_milestone_current']]) {
+  // Pillars, path, label and next milestone stay on the stage record only (dropped from the company 2026-12-04).
+  for (const [from, to] of [['msrl', 'msrl_current']]) {
     console.log(`  CURR  business_stage.${from}  ->  business.${to}   (company-current-scoring)`);
   }
   console.log('  WIX   profiles.msrl_stops -> Team.msrlStops · resources.msrl_stops -> Resources.msrlStops (create the CMS columns first)');

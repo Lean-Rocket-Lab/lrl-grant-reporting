@@ -37,7 +37,7 @@ export const READINESS_COMPANY_FIELDS: ReadonlySet<string> = new Set([
   'financial_statements_access', 'physical_footprint', 'locations_sites',
 ]);
 
-const SCORE_FIELDS = ['trl_current', 'mrl_current', 'crl_current', 'msrl_current', 'msrl_label_current'] as const;
+const SCORE_FIELDS = ['trl_current', 'mrl_current', 'crl_current', 'msrl_current'] as const;
 
 const str = (v: unknown) => (v == null ? '' : String(v).trim());
 
@@ -83,7 +83,7 @@ export async function readReadiness(contactId: string, companyId: string, client
       trl: str(r.get('trl_current')),
       mrl: str(r.get('mrl_current')),
       crl: str(r.get('crl_current')),
-      msrl: str(r.get('msrl_label_current')) || str(r.get('msrl_current')),
+      msrl: str(r.get('msrl_current')),
     },
   };
 }
