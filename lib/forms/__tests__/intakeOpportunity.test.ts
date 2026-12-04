@@ -1,0 +1,72 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../ghl/associations', () => ({
+  resolveAssociationId: vi.fn(async () => 'ASSOC'),
+  createRelation: vi.fn(async () => ({})),
+}));
+
+import { createRelation, resolveAssociationId } from '../../ghl/associations';
+import { ensureIntakeOpportunity, intakeOpportunityName, INTAKE_PIPELINE_ID, INTAKE_STAGE_ID } from '../intakeOpportunity';
+
+const input = { contactId: 'C1', companyId: 'B1', contactName: 'Test  One', companyName: 'ZZ Test - FieldSense Ag', source: 'Website intake' };
+
+const fakeClient = (existing: any[] = []) => {
+  const calls: any[] = [];
+  return {
+    calls,
+    locationId: 'loc1',
+    request: vi.fn(async (opts: any) => {
+      calls.push(opts);
+      if (opts.path === '/opportunities/search') return { opportunities: existing };
+      if (opts.path === '/opportunities/' && opts.method === 'POST') return { opportunity: { id: 'NEWOPP' } };
+      throw new Error(`unexpected ${opts.method ?? 'GET'} ${opts.path}`);
+    }),
+  } as any;
+};
+
+describe('intakeOpportunityName', () => {
+  it('matches the workflow naming', () => {
+    expect(intakeOpportunityName('Test  One', ' ZZ Test - FieldSense Ag ')).toBe('Test One from ZZ Test - FieldSense Ag');
+    expect(intakeOpportunityName('Ada Lovelace', '')).toBe('Ada Lovelace');
+  });
+});
+
+describe('ensureIntakeOpportunity', () => {
+  beforeEach(() => {
+    vi.mocked(createRelation).mockReset().mockResolvedValue({});
+    vi.mocked(resolveAssociationId).mockReset().mockResolvedValue('ASSOC');
+  });
+
+  it('creates the opportunity in the intake pipeline and links the company', async () => {
+    const c = fakeClient();
+    const r = await ensureIntakeOpportunity(input, c);
+    expect(r).toEqual({ opportunityId: 'NEWOPP', created: true, company: 'linked' });
+    const post = c.calls.find((x: any) => x.method === 'POST');
+    expect(post.body).toMatchObject({
+      pipelineId: INTAKE_PIPELINE_ID, pipelineStageId: INTAKE_STAGE_ID, contactId: 'C1',
+      name: 'Test One from ZZ Test - FieldSense Ag', status: 'open', source: 'Website intake', locationId: 'loc1',
+    });
+    expect(createRelation).toHaveBeenCalledWith({ associationId: 'ASSOC', firstRecordId: 'B1', secondRecordId: 'NEWOPP' }, c);
+  });
+
+  it('reuses an open intake opportunity for the same contact instead of opening another', async () => {
+    const c = fakeClient([{ id: 'OLD', pipelineId: INTAKE_PIPELINE_ID, contactId: 'C1' }]);
+    const r = await ensureIntakeOpportunity(input, c);
+    expect(r.opportunityId).toBe('OLD');
+    expect(r.created).toBe(false);
+    expect(c.calls.some((x: any) => x.method === 'POST')).toBe(false);
+  });
+
+  it('reports an existing company link as already linked', async () => {
+    vi.mocked(createRelation).mockRejectedValueOnce(new Error('GHL 400: relation already exists'));
+    const r = await ensureIntakeOpportunity(input, fakeClient());
+    expect(r.company).toBe('already-linked');
+  });
+
+  it('says so when the location has no company-opportunity association', async () => {
+    vi.mocked(resolveAssociationId).mockResolvedValueOnce(null);
+    const r = await ensureIntakeOpportunity(input, fakeClient());
+    expect(r.company).toMatch(/no BUSINESSES_OPPORTUNITIES_ASSOCIATION/);
+    expect(createRelation).not.toHaveBeenCalled();
+  });
+});

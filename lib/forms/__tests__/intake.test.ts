@@ -8,6 +8,7 @@ vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusine
 vi.mock('../../audit/log', () => ({ logChange: vi.fn(async () => {}) }));
 vi.mock('../../sync/companyChanged', () => ({ applyCompanyChange: vi.fn(async () => ({ companyId: 'x', stageScore: { ran: true }, down: { contacts: 1 } })) }));
 vi.mock('../../ghl/client', () => ({ ghl: vi.fn() }));
+vi.mock('../intakeOpportunity', () => ({ ensureIntakeOpportunity: vi.fn(async () => ({ opportunityId: 'OPP', created: true, company: 'linked' })) }));
 vi.mock('../../conversions/site', () => ({ reportSiteConversion: vi.fn(async () => ({ status: 'reported', key: 'form:k' })) }));
 
 import { getCatalog } from '../../ghl/catalogCache';
@@ -17,6 +18,7 @@ import { readRecordFields } from '../../ghl/records';
 import { addContactTags, setContactBusiness } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
 import { reportSiteConversion } from '../../conversions/site';
+import { ensureIntakeOpportunity } from '../intakeOpportunity';
 import { validateIntake, domainOf, processIntake, INTAKE_TAG, type IntakeSubmission } from '../intake';
 
 const def = (key: string, dataType: string, options?: string[]) =>
@@ -171,5 +173,27 @@ describe('processIntake', () => {
     const r = await processIntake(good(), { apply: true, client: client() });
     expect(r.ok).toBe(true);
     expect(r.followUp).toEqual({ error: 'anthropic down' });
+  });
+
+  it('opens the intake opportunity for the contact and company before tagging', async () => {
+    const order: string[] = [];
+    (ensureIntakeOpportunity as any).mockImplementationOnce(async () => { order.push('opp'); return { opportunityId: 'OPP', created: true, company: 'linked' }; });
+    (addContactTags as any).mockImplementationOnce(async () => { order.push('tag'); });
+    const r = await processIntake(good(), { apply: true, client: client() });
+    expect(r.ok).toBe(true);
+    expect(ensureIntakeOpportunity).toHaveBeenCalledWith(
+      expect.objectContaining({ contactName: 'Ada Lovelace', companyName: 'Analytical Engines', source: 'Website intake' }),
+      expect.anything(),
+    );
+    expect(r.opportunity).toEqual({ opportunityId: 'OPP', created: true, company: 'linked' });
+    expect(order).toEqual(['opp', 'tag']);
+  });
+
+  it('a failed opportunity does not stop the tag', async () => {
+    (ensureIntakeOpportunity as any).mockRejectedValueOnce(new Error('boom'));
+    const r = await processIntake(good(), { apply: true, client: client() });
+    expect(r.ok).toBe(true);
+    expect(r.opportunity).toEqual({ error: 'boom' });
+    expect(addContactTags).toHaveBeenCalled();
   });
 });
