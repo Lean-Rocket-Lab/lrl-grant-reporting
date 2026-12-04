@@ -4,6 +4,7 @@
 //     POST /api/forms/intake
 //     header  x-webhook-secret: <INTAKE_WEBHOOK_SECRET, else COMPANY_CHANGED_WEBHOOK_SECRET>
 //     body    { contact, company, agreement, attribution, turnstileToken }
+// `?sync=1` waits for the rescore and conversion report instead of finishing them after the response.
 // `?dryRun=1` validates and reports what would match/write without writing anything.
 //
 // Bot check: when TURNSTILE_SECRET_KEY is set, the visitor's Turnstile token is verified here too, so
@@ -17,6 +18,20 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { processIntake, type IntakeSubmission } from '@/lib/forms/intake';
 import { withRun, newRunId } from '@/lib/audit/context';
 import { timingSafeEqual } from '@/lib/security/hmac';
+import { waitUntil } from '@vercel/functions';
+
+// The rescore + down-push + conversion report run after the response (see DeferWork). This relies
+// on Fluid Compute keeping the invocation alive, exactly like lib/webhooks/fastAck.ts; `?sync=1`
+// waits for everything, as before.
+const deferWork = (label: string, work: () => Promise<void>) => {
+  const started = Date.now();
+  waitUntil(
+    work().then(
+      () => console.log(`[intake] ${label} completed in ${Date.now() - started}ms`),
+      (e) => console.error(`[intake] ${label} FAILED after ${Date.now() - started}ms:`, e?.stack ?? e),
+    ),
+  );
+};
 
 async function turnstileOk(token: unknown, ip: string | undefined): Promise<boolean> {
   const secret = process.env.TURNSTILE_SECRET_KEY;
@@ -57,10 +72,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     attribution: b.attribution && typeof b.attribution === 'object' ? b.attribution : undefined,
   };
   const dryRun = req.query.dryRun === '1' || b.dryRun === true;
+  const wait = req.query.sync === '1';
 
   try {
     const result = await withRun({ runId: newRunId(), trigger: `webhook:intake${dryRun ? ':dryrun' : ''}` }, () =>
-      processIntake(sub, { apply: !dryRun }),
+      processIntake(sub, { apply: !dryRun, ...(wait ? {} : { defer: deferWork }) }),
     );
     return res.status(result.ok ? 200 : 422).json({ ...result, dryRun });
   } catch (e: any) {
