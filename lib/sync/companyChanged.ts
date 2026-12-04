@@ -5,6 +5,7 @@
 // syncs are all triggered by CONTACT changes. So this does the two things a contact-driven change
 // gets for free:
 //
+//   0. Run the company enrichers (county, geo zone, NAICS, LARA); see lib/enrichment/onCompanyChange.
 //   1. Rescore the company (new/updated Client Stage Tracking record + *_current on the company).
 //   2. Push the company's state DOWN to its contacts right away, instead of waiting for the nightly
 //      company-to-contacts reconcile.
@@ -24,9 +25,13 @@ import { ghl } from '../ghl/client';
 import { syncConnection, type ApplyResult } from './apply';
 import { COMPANY_TO_CONTACTS_SLUG, loadPushConnection } from './orchestrate';
 import { runStageScoreTrigger, type StageTriggerResult } from '../stage/trigger';
+import { enrichCompanyOnChange, type CompanyEnrichSummary } from '../enrichment/onCompanyChange';
 
 export interface CompanyChangedResult {
   companyId: string;
+  /** County, geo zone, NAICS, LARA. Before 2026-12-04 these only ran from the contact sync, so an
+   *  intake or Readiness Check save left a new company without them. */
+  enrich: CompanyEnrichSummary | null;
   stageScore: StageTriggerResult | { error: string };
   down: { contacts: number; contactsChanged: number; fieldsWritten: number; blocked: number } | { error: string };
 }
@@ -36,6 +41,14 @@ export async function applyCompanyChange(
   opts: { apply: boolean; client?: GhlClient },
 ): Promise<CompanyChangedResult> {
   const client = opts.client ?? ghl();
+
+  // Enrich first: cheap, and it fills fields (county, NAICS) before anything reads the company.
+  let enrich: CompanyChangedResult['enrich'];
+  try {
+    enrich = await enrichCompanyOnChange(companyId, { apply: opts.apply, client });
+  } catch (e: any) {
+    enrich = { error: e?.message ?? 'enrichment failed' };
+  }
 
   let stageScore: CompanyChangedResult['stageScore'];
   try {
@@ -60,5 +73,5 @@ export async function applyCompanyChange(
     down = { error: e?.message ?? 'down-push failed' };
   }
 
-  return { companyId, stageScore, down };
+  return { companyId, enrich, stageScore, down };
 }
