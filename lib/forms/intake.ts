@@ -8,8 +8,9 @@
 //   3. find the company: the contact's own company, else one with the same website domain, else create
 //   4. write the answers to the COMPANY and record them in the change log
 //   5. link the contact to the company
-//   6. add the intake tag; the GHL intake-meeting workflow triggers on it
-//   7. rescore the company and bring its contacts up to date (applyCompanyChange)
+//   6. open the intake opportunity, linked to the contact AND the company (lib/forms/intakeOpportunity.ts)
+//   7. add the intake tag; the GHL intake-meeting workflow triggers on it
+//   8. rescore the company and bring its contacts up to date (applyCompanyChange)
 //
 // Why email only: a phone match once attached one client's business details to a stranger's
 // contact. Why not company NAME: a typo or a common name would attach a client to the wrong
@@ -30,6 +31,7 @@ import { addContactTags, setContactBusiness } from '../ghl/contacts';
 import { logChange } from '../audit/log';
 import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
 import { reportSiteConversion } from '../conversions/site';
+import { ensureIntakeOpportunity, type IntakeOpportunityResult } from './intakeOpportunity';
 
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
 export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake_submitted';
@@ -231,6 +233,7 @@ export interface IntakeResult {
   written?: string[];
   skipped?: Array<{ key: string; reason: string }>;
   tagged?: string;
+  opportunity?: IntakeOpportunityResult | { error: string };
   followUp?: CompanyChangedResult | { error: string };
   /** The form_submitted key event (GA4 / LinkedIn / Meta), reported here because no GHL form or
    *  survey was submitted, so GHL's "Conversion – Form Submitted" workflow never fires. */
@@ -296,6 +299,21 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   }).catch((e) => console.error('intake: change log write failed', e));
 
   if (existing?.businessId !== companyId) await setContactBusiness(contactId, companyId, client);
+
+  // Before the tag, so the workflow the tag starts already finds the opportunity. Best-effort: a
+  // failure here is reported but must not stop the tag (and with it the confirmation emails).
+  let opportunity: IntakeResult['opportunity'];
+  try {
+    const contactName = `${str(sub.contact.firstName)} ${str(sub.contact.lastName)}`;
+    opportunity = await ensureIntakeOpportunity(
+      { contactId, companyId, contactName, companyName: str(values.name), source: INTAKE_FORM_NAME },
+      client,
+    );
+  } catch (e: any) {
+    opportunity = { error: e?.message ?? 'opportunity failed' };
+    console.error('intake: opportunity failed', e);
+  }
+
   await addContactTags(contactId, [INTAKE_TAG], client);
 
   // Rescore and bring the company's contacts up to date. Best-effort: the answers are already saved.
@@ -318,5 +336,5 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     conversion = { error: e?.message ?? 'conversion report failed' };
   }
 
-  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, followUp, conversion };
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, opportunity, followUp, conversion };
 }
