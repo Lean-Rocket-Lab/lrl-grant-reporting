@@ -54,10 +54,6 @@ const INTAKE_FIELDS: Spec[] = [
  *  *_initial / *_advancement: those were retired 2026-08 (portfolio.ts derives them from history). */
 const COMPANY_SCORE_FIELDS: Spec[] = [
   { key: 'msrl_current', name: 'MSRL Current', type: 'NUMERICAL' },
-  { key: 'msrl_demand_current', name: 'MSRL Demand Current', type: 'NUMERICAL' },
-  { key: 'msrl_model_current', name: 'MSRL Model Current', type: 'NUMERICAL' },
-  { key: 'msrl_operations_current', name: 'MSRL Operations Current', type: 'NUMERICAL' },
-  { key: 'msrl_path_current', name: 'MSRL Path Current', type: 'SINGLE_OPTIONS', options: ['Sustain', 'Grow'] },
   { key: 'msrl_label_current', name: 'MSRL Label Current', type: 'TEXT' },
   { key: 'msrl_next_milestone_current', name: 'MSRL Next Milestone Current', type: 'LARGE_TEXT' },
 ];
@@ -184,8 +180,8 @@ async function main() {
     const cf = cFor(f.key);
     console.log(`  UP    contact.${cf ? String(cf.fieldKey).replace(/^contact\./, '') : `?? (${f.name})`}  ->  business.${f.key}`);
   }
-  for (const [from, to] of [['msrl', 'msrl_current'], ['msrl_demand', 'msrl_demand_current'], ['msrl_model', 'msrl_model_current'],
-    ['msrl_operations', 'msrl_operations_current'], ['msrl_path', 'msrl_path_current'], ['msrl_label', 'msrl_label_current'],
+  // Pillar scores and path stay on the stage record only (dropped from the company 2026-12-04).
+  for (const [from, to] of [['msrl', 'msrl_current'], ['msrl_label', 'msrl_label_current'],
     ['msrl_next_milestone', 'msrl_next_milestone_current']]) {
     console.log(`  CURR  business_stage.${from}  ->  business.${to}   (company-current-scoring)`);
   }

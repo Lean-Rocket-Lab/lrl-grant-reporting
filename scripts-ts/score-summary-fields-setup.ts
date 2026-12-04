@@ -40,8 +40,8 @@ export const NEW_FIELDS: Spec[] = [
 
 /** Already in live GHL; reported so a sandbox that lacks them is obvious. */
 const EXISTING_FIELDS = [
-  'trl_current', 'mrl_current', 'crl_current', 'msrl_current', 'msrl_demand_current', 'msrl_model_current',
-  'msrl_operations_current', 'msrl_path_current', 'msrl_label_current', 'msrl_next_milestone_current',
+  'trl_current', 'mrl_current', 'crl_current', 'msrl_current',
+  'msrl_label_current', 'msrl_next_milestone_current',
   'latest_tech_stage_rationale',
 ];
 

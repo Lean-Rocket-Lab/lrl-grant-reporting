@@ -45,10 +45,12 @@ describe('computeScoreSummary', () => {
   it('a single record gives zero advancement', () => {
     const s = computeScoreSummary([rec('a', '2026-06-01', { msrl: 3, msrl_demand: 4, msrl_model: 3, msrl_operations: 2, msrl_path: 'Grow', msrl_label: 'Pilot' })]);
     expect(s).toMatchObject({
-      msrl_current: 3, msrl_initial: 3, msrl_advancement: 0,
-      msrl_demand_current: 4, msrl_model_current: 3, msrl_operations_current: 2,
-      msrl_path_current: 'Grow', msrl_label_current: 'Pilot',
+      msrl_current: 3, msrl_initial: 3, msrl_advancement: 0, msrl_label_current: 'Pilot',
     });
+    // Pillars and path stay on the stage record only.
+    for (const k of ['msrl_demand_current', 'msrl_model_current', 'msrl_operations_current', 'msrl_path_current']) {
+      expect(s).not.toHaveProperty(k);
+    }
   });
 
   it('resolves per scale when a company switched from the tech path to MSRL', () => {
