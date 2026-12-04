@@ -4,7 +4,7 @@ vi.mock('../../ghl/catalogCache', () => ({ getCatalog: vi.fn() }));
 vi.mock('../../ghl/businesses', () => ({ createBusinessRecord: vi.fn() }));
 vi.mock('../../ghl/writeRecord', () => ({ writeRecordFields: vi.fn() }));
 vi.mock('../../ghl/records', () => ({ readRecordFields: vi.fn() }));
-vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn() }));
+vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn(), setContactCustomFields: vi.fn() }));
 vi.mock('../../audit/log', () => ({ logChange: vi.fn(async () => {}) }));
 vi.mock('../../sync/companyChanged', () => ({ applyCompanyChange: vi.fn(async () => ({ companyId: 'x', stageScore: { ran: true }, down: { contacts: 1 } })) }));
 vi.mock('../../ghl/client', () => ({ ghl: vi.fn() }));
@@ -14,10 +14,10 @@ import { getCatalog } from '../../ghl/catalogCache';
 import { createBusinessRecord } from '../../ghl/businesses';
 import { writeRecordFields } from '../../ghl/writeRecord';
 import { readRecordFields } from '../../ghl/records';
-import { addContactTags, setContactBusiness } from '../../ghl/contacts';
+import { addContactTags, setContactBusiness, setContactCustomFields } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
 import { reportSiteConversion } from '../../conversions/site';
-import { validateIntake, domainOf, processIntake, INTAKE_TAG, type IntakeSubmission } from '../intake';
+import { validateIntake, domainOf, processIntake, buildIntakeSummaryHtml, INTAKE_TAG, type IntakeSubmission } from '../intake';
 
 const def = (key: string, dataType: string, options?: string[]) =>
   [`business.${key}`, { id: key, name: key, fieldKey: `business.${key}`, dataType, options: options?.map((l) => ({ key: l.toLowerCase().replace(/[^a-z0-9]+/g, '_'), label: l })) }];
@@ -171,5 +171,38 @@ describe('processIntake', () => {
     const r = await processIntake(good(), { apply: true, client: client() });
     expect(r.ok).toBe(true);
     expect(r.followUp).toEqual({ error: 'anthropic down' });
+  });
+});
+
+describe('intake summary for the team email', () => {
+  it('lists the contact, then every answer with GHL field names and option labels, escaped', () => {
+    const { values } = validateIntake(good({ company: { ...good().company, description: 'We build <engines> & more' } }), CATALOG);
+    const html = buildIntakeSummaryHtml(good(), values, CATALOG);
+    expect(html).toContain('Ada Lovelace');
+    expect(html).toContain('Ada@Example.org');
+    expect(html).toContain('Delivering a service');
+    expect(html).toContain('Grant');
+    expect(html).toContain('We build &lt;engines&gt; &amp; more');
+    expect(html.indexOf('Name')).toBeLessThan(html.indexOf('business_model'));
+  });
+
+  it('writes the summary to the contact before tagging, when the field exists', async () => {
+    const contactCatalog: any = { fields: [], folders: [], byId: {}, byKey: { 'contact.intake_summary': { id: 'sumField', fieldKey: 'contact.intake_summary', name: 'Intake Summary', dataType: 'LARGE_TEXT' } } };
+    vi.mocked(getCatalog).mockImplementation(async (obj: string) => (obj === 'contact' ? contactCatalog : CATALOG));
+    const order: string[] = [];
+    vi.mocked(setContactCustomFields).mockReset().mockImplementation(async () => { order.push('summary'); });
+    vi.mocked(addContactTags).mockReset().mockImplementation(async () => { order.push('tag'); });
+    const c = { locationId: 'loc1', request: vi.fn(async ({ path, method }: any) => {
+      if (path === '/contacts/search/duplicate') return { contact: null };
+      if (path === '/contacts/' && method === 'POST') return { contact: { id: 'newContact' } };
+      if (path === '/objects/business/records/search') return { records: [] };
+      throw new Error(`unexpected ${method ?? 'GET'} ${path}`);
+    }) } as any;
+    vi.mocked(createBusinessRecord).mockReset().mockResolvedValue({ id: 'newCo', coerced: { properties: { name: 'Analytical Engines' }, modifiers: {}, skipped: [] } } as any);
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r.summary).toBe('written');
+    expect(setContactCustomFields).toHaveBeenCalledWith('newContact', [{ id: 'sumField', value: expect.stringContaining('Analytical Engines') }], c);
+    expect(order).toEqual(['summary', 'tag']);
+    vi.mocked(getCatalog).mockResolvedValue(CATALOG);
   });
 });
