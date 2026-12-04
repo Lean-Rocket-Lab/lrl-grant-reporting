@@ -1,0 +1,304 @@
+// lib/forms/intake.ts — a new-client intake submitted on leanrocketlab.org.
+//
+// The website posts the answers here and this is the only thing that writes them to GHL:
+//
+//   1. validate every answer against the live company field catalog (an option that doesn't match
+//      is an error the page can show, never a silent drop)
+//   2. find the contact BY EMAIL ONLY, or create it — name/phone/address go on the contact, nothing else
+//   3. find the company: the contact's own company, else one with the same website domain, else create
+//   4. write the answers to the COMPANY and record them in the change log
+//   5. link the contact to the company
+//   6. add the intake tag; the GHL intake-meeting workflow triggers on it
+//   7. rescore the company and bring its contacts up to date (applyCompanyChange)
+//
+// Why email only: a phone match once attached one client's business details to a stranger's
+// contact. Why not company NAME: a typo or a common name would attach a client to the wrong
+// business; a duplicate is cheaper to merge than a wrong match is to notice.
+//
+// GHL forms can't do this: a GHL form with company fields creates a NEW company every time an
+// existing contact submits it (tested 2026-10-13, docs/sprints/domain-switch-forms.md).
+
+import type { GhlClient } from '../ghl/client';
+import { ghl } from '../ghl/client';
+import type { CustomFieldCatalog, CustomFieldDef } from '../ghl/types';
+import { getCatalog } from '../ghl/catalogCache';
+import { resolveOptionKey, resolveOptionKeys } from '../ghl/coerce';
+import { createBusinessRecord } from '../ghl/businesses';
+import { writeRecordFields } from '../ghl/writeRecord';
+import { readRecordFields } from '../ghl/records';
+import { addContactTags, setContactBusiness } from '../ghl/contacts';
+import { logChange } from '../audit/log';
+import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
+import { reportSiteConversion } from '../conversions/site';
+
+/** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
+export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake submitted';
+export const INTAKE_ACTOR = 'intake';
+/** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
+export const INTAKE_FORM_NAME = 'Website intake';
+
+/**
+ * Company fields an intake may write: the company basics plus everything in GHL's "Intake" folder,
+ * minus what enrichers own (county, naics_code, geo_disadvantaged). Explicit on purpose: a new
+ * field has to be added here before the public form can write it.
+ */
+export const INTAKE_COMPANY_FIELDS: ReadonlySet<string> = new Set([
+  // basics
+  'name', 'website', 'phone', 'email', 'address', 'city', 'state', 'postalcode', 'country', 'description',
+  // Intake folder
+  'where_are_you_today', 'business_model', 'date_of_incorporation', 'mi_registered_entity',
+  'date_registered_in_michigan', 'lara_id', 'has_business_plan', 'fte_current', 'fte_hiring_next_12mo',
+  'annual_revenue', 'owner_involvement', 'cash_flow_today', 'management_team', 'locations_sites',
+  'success_next_12mo', 'biggest_challenge', 'supported_by_lrl_18mo', 'minority_owned', 'women_owned',
+  'veteran_owned', 'disabled_owned', 'patents', 'tech_product_state', 'mfg_method', 'mfg_partner_status',
+  'paying_customers', 'selling_stage', 'product_market_fit', 'independent_validation_company',
+  // Readiness Check questions the intake page also asks
+  'financial_statements_access', 'physical_footprint',
+  // MSRL owner questions (company-only, no sync rows)
+  'msrl_owner_path', 'msrl_owner_goals',
+]);
+
+export interface IntakeContact {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string;
+}
+
+export interface IntakeSubmission {
+  contact: IntakeContact;
+  /** Bare `business` field key → answer (option label or key, number, YYYY-MM-DD, or array for multi-select). */
+  company: Record<string, unknown>;
+  /** Agreement accepted on the form: who typed their name, and when. Stored in the change log. */
+  agreement?: { accepted: boolean; name: string; at?: string };
+  /** Page URL and UTM parameters, kept with the change log entry. */
+  attribution?: Record<string, string>;
+}
+
+export interface FieldError { field: string; message: string }
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const str = (v: unknown) => (v == null ? '' : String(v).trim());
+
+/**
+ * Pure: check a submission against the allowlist and the live catalog. Returns the company values in
+ * the form GHL stores them (option KEYS, numbers, YYYY-MM-DD) and every problem found.
+ */
+export function validateIntake(sub: IntakeSubmission, catalog: CustomFieldCatalog): { values: Record<string, unknown>; errors: FieldError[] } {
+  const errors: FieldError[] = [];
+  const c = sub?.contact ?? ({} as IntakeContact);
+  if (!str(c.firstName)) errors.push({ field: 'contact.firstName', message: 'First name is required.' });
+  if (!str(c.lastName)) errors.push({ field: 'contact.lastName', message: 'Last name is required.' });
+  if (!EMAIL.test(str(c.email))) errors.push({ field: 'contact.email', message: 'A valid email is required.' });
+  if (!sub?.agreement?.accepted || !str(sub.agreement.name)) errors.push({ field: 'agreement', message: 'Please accept the agreement and type your name.' });
+
+  const values: Record<string, unknown> = {};
+  const company = sub?.company ?? {};
+  if (!str(company.name)) errors.push({ field: 'company.name', message: 'Company name is required.' });
+
+  for (const [key, raw] of Object.entries(company)) {
+    if (raw == null || raw === '' || (Array.isArray(raw) && raw.length === 0)) continue;
+    if (!INTAKE_COMPANY_FIELDS.has(key)) { errors.push({ field: `company.${key}`, message: 'Not an intake field.' }); continue; }
+    const def: CustomFieldDef | undefined = catalog.byKey[`business.${key}`];
+    if (!def) { errors.push({ field: `company.${key}`, message: 'Field not found in GHL.' }); continue; }
+    const bad = (message: string) => errors.push({ field: `company.${key}`, message });
+    switch (def.dataType) {
+      case 'SINGLE_OPTIONS':
+      case 'RADIO': {
+        const k = resolveOptionKey(raw, def.options);
+        if (k == null || (def.options?.length && !def.options.some((o) => o.key === k))) bad(`"${str(raw)}" is not one of the options.`);
+        else values[key] = k;
+        break;
+      }
+      case 'MULTIPLE_OPTIONS': {
+        const arr = Array.isArray(raw) ? raw : [raw];
+        const keys = resolveOptionKeys(arr, def.options);
+        if (keys.length !== arr.length) bad('One or more choices are not valid options.');
+        else values[key] = keys;
+        break;
+      }
+      case 'NUMERICAL':
+      case 'MONETORY': {
+        const n = Number(String(raw).replace(/[$,\s]/g, ''));
+        if (!Number.isFinite(n) || n < 0) bad('Must be a number.');
+        else values[key] = n;
+        break;
+      }
+      case 'DATE': {
+        const d = str(raw).slice(0, 10);
+        if (!DATE.test(d) || Number.isNaN(Date.parse(d))) bad('Must be a date (YYYY-MM-DD).');
+        else values[key] = d;
+        break;
+      }
+      default: {
+        const s = str(raw);
+        if (s.length > 5000) bad('Too long.');
+        else values[key] = s;
+      }
+    }
+  }
+  return { values, errors };
+}
+
+/** `https://www.Example.com/about` → `example.com`. Null for empty or unparseable input. */
+export function domainOf(website: unknown): string | null {
+  const s = str(website).toLowerCase();
+  if (!s) return null;
+  try {
+    const host = new URL(/^https?:\/\//.test(s) ? s : `https://${s}`).hostname.replace(/^www\./, '');
+    return host.includes('.') ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Free-mail domains never identify a company. */
+const SHARED_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'aol.com', 'live.com', 'msn.com', 'comcast.net', 'facebook.com', 'instagram.com', 'linktr.ee', 'etsy.com']);
+
+// ── GHL lookups ───────────────────────────────────────────────────────────────────────────────────
+
+/** The contact with this email, via GHL's duplicate check (exact email match, not fuzzy search). */
+export async function findContactByEmail(email: string, client: GhlClient): Promise<{ id: string; businessId?: string | null } | null> {
+  const data = await client.request<any>({ path: '/contacts/search/duplicate', params: { email: email.trim().toLowerCase() } });
+  const c = data?.contact;
+  return c?.id ? { id: c.id, businessId: c.businessId ?? null } : null;
+}
+
+async function createContact(c: IntakeContact, client: GhlClient): Promise<string> {
+  const data = await client.request<any>({
+    method: 'POST', path: '/contacts/', autoLocation: false,
+    body: {
+      locationId: client.locationId,
+      firstName: str(c.firstName), lastName: str(c.lastName),
+      email: str(c.email).toLowerCase(),
+      ...(str(c.phone) ? { phone: str(c.phone) } : {}),
+      source: 'Website intake',
+    },
+  });
+  const id = data?.contact?.id ?? data?.id;
+  if (!id) throw new Error('GHL did not return a contact id');
+  return id;
+}
+
+/** A company whose website or domain matches, scanning the company list (≈3 paged searches). */
+export async function findCompanyByDomain(domain: string, client: GhlClient): Promise<string | null> {
+  let searchAfter: unknown[] | undefined;
+  for (let i = 0; i < 20; i++) {
+    const data = await client.request<any>({
+      method: 'POST', path: '/objects/business/records/search', autoLocation: false,
+      body: { locationId: client.locationId, page: 1, pageLimit: 500, ...(searchAfter ? { searchAfter } : {}) },
+    });
+    const batch: any[] = data?.records ?? [];
+    for (const r of batch) {
+      const p = r?.properties ?? {};
+      if (domainOf(p.website) === domain || domainOf(p.domainname) === domain) return r.id;
+    }
+    const next = batch[batch.length - 1]?.searchAfter;
+    if (batch.length < 500 || !next) break;
+    searchAfter = next;
+  }
+  return null;
+}
+
+// ── The whole submission ──────────────────────────────────────────────────────────────────────────
+
+export interface IntakeResult {
+  ok: boolean;
+  errors?: FieldError[];
+  contactId?: string;
+  contactCreated?: boolean;
+  companyId?: string;
+  companyMatchedBy?: 'contact' | 'domain' | 'created';
+  written?: string[];
+  skipped?: Array<{ key: string; reason: string }>;
+  tagged?: string;
+  followUp?: CompanyChangedResult | { error: string };
+  /** The form_submitted key event (GA4 / LinkedIn / Meta), reported here because no GHL form or
+   *  survey was submitted, so GHL's "Conversion – Form Submitted" workflow never fires. */
+  conversion?: { status: string; key?: string } | { error: string };
+}
+
+export async function processIntake(sub: IntakeSubmission, opts: { apply: boolean; client?: GhlClient } ): Promise<IntakeResult> {
+  const client = opts.client ?? ghl();
+  const catalog = await getCatalog('business', { client });
+  const { values, errors } = validateIntake(sub, catalog);
+  if (errors.length) return { ok: false, errors };
+
+  const email = str(sub.contact.email).toLowerCase();
+  const existing = await findContactByEmail(email, client);
+
+  // Company: the contact's own, else by website domain, else new.
+  let companyId: string | null = existing?.businessId ?? null;
+  let companyMatchedBy: IntakeResult['companyMatchedBy'] = companyId ? 'contact' : undefined;
+  if (!companyId) {
+    const domain = domainOf(values.website);
+    if (domain && !SHARED_DOMAINS.has(domain)) {
+      companyId = await findCompanyByDomain(domain, client);
+      if (companyId) companyMatchedBy = 'domain';
+    }
+  }
+
+  if (!opts.apply) {
+    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: INTAKE_TAG };
+  }
+
+  const contactId = existing?.id ?? (await createContact(sub.contact, client));
+  const today = new Date().toISOString().slice(0, 10);
+
+  let written: string[] = [];
+  let skipped: Array<{ key: string; reason: string }> = [];
+  let before: Record<string, unknown> = {};
+  if (companyId) {
+    const rf = await readRecordFields('business', companyId, client);
+    before = Object.fromEntries(Object.keys(values).map((k) => [k, rf.get(k)]));
+    const changes: Record<string, unknown> = Object.fromEntries(Object.entries(values).map(([k, v]) => [`business.${k}`, v]));
+    if (!rf.get('date_of_initial_intake') && catalog.byKey['business.date_of_initial_intake']) changes['business.date_of_initial_intake'] = today;
+    const res = await writeRecordFields('business', companyId, changes, catalog, client);
+    written = res.written.map((k) => k.replace(/^business\./, ''));
+    skipped = res.skipped.map((s) => ({ key: s.key.replace(/^business\./, ''), reason: s.reason }));
+  } else {
+    const createValues: Record<string, unknown> = { ...values };
+    if (catalog.byKey['business.date_of_initial_intake']) createValues.date_of_initial_intake = today;
+    const created = await createBusinessRecord(createValues, catalog.byKey, client);
+    companyId = created.id;
+    companyMatchedBy = 'created';
+    written = Object.keys(created.coerced.properties);
+    skipped = created.coerced.skipped.map((s) => ({ key: s.key, reason: s.reason }));
+  }
+  if (!companyId) throw new Error('No company id after create');
+
+  await logChange({
+    objectType: 'business', recordId: companyId, recordLabel: str(values.name), actorKind: 'staff',
+    actorName: `${INTAKE_ACTOR}:contact:${contactId}`, action: companyMatchedBy === 'created' ? 'create' : 'update',
+    changes: written.map((field) => ({ field, from: before[field], to: field === 'date_of_initial_intake' ? today : values[field] })),
+    method: 'client-form',
+    rationale: JSON.stringify({ agreement: sub.agreement, attribution: sub.attribution ?? {} }).slice(0, 4000),
+    applied: true,
+  }).catch((e) => console.error('intake: change log write failed', e));
+
+  if (existing?.businessId !== companyId) await setContactBusiness(contactId, companyId, client);
+  await addContactTags(contactId, [INTAKE_TAG], client);
+
+  // Rescore and bring the company's contacts up to date. Best-effort: the answers are already saved.
+  let followUp: IntakeResult['followUp'];
+  try {
+    followUp = await applyCompanyChange(companyId, { apply: true, client });
+  } catch (e: any) {
+    followUp = { error: e?.message ?? 'follow-up failed' };
+  }
+
+  let conversion: IntakeResult['conversion'];
+  try {
+    const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
+    const r = await reportSiteConversion(
+      { type: 'form_submitted', contactId, formName: INTAKE_FORM_NAME, gaClientId: gaId('ga_client_id'), gaSessionId: gaId('ga_session_id') },
+      { client },
+    );
+    conversion = { status: r.status, key: r.key };
+  } catch (e: any) {
+    conversion = { error: e?.message ?? 'conversion report failed' };
+  }
+
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, followUp, conversion };
+}

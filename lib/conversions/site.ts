@@ -52,6 +52,10 @@ export interface SiteConversionInput {
   /** Explicit dedupe key from Custom Data; overrides the derived one. */
   conversionKey?: string;
   occurredAt?: Date;
+  /** GA ids the reporter already knows (e.g. the website's own form read the _ga cookies). Used when
+   *  the contact's attribution record has none, as for contacts the ops app creates itself. */
+  gaClientId?: string;
+  gaSessionId?: string;
 }
 
 export interface SiteConversionOptions {
@@ -161,8 +165,8 @@ export async function reportSiteConversion(
   const first: any = contact.firstAttribution ?? {};
   const url: string | null = attr.url ?? null;
   const occurredAt = input.occurredAt ?? new Date();
-  const gaClientId = attr.gaClientId || gaClientIdFromLinker(url) || gaClientIdFromLinker(first.url) || null;
-  const gaSessionId = attr.gaSessionId || gaSessionIdFromLinker(url) || null;
+  const gaClientId = attr.gaClientId || gaClientIdFromLinker(url) || gaClientIdFromLinker(first.url) || str(input.gaClientId) || null;
+  const gaSessionId = attr.gaSessionId || gaSessionIdFromLinker(url) || str(input.gaSessionId) || null;
   const liFatId = liFatIdFromUrl(url);
   const fbclid = fbclidFromUrl(url) ?? fbclidFromUrl(first.url);
   const identifiers = {
