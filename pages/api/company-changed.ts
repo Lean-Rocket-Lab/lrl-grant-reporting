@@ -22,6 +22,7 @@ import { logChange } from '@/lib/audit/log';
 import type { ChangeLogFieldChange } from '@/lib/audit/types';
 import { withRun, newRunId } from '@/lib/audit/context';
 import { ackAndRun, wantsAsync } from '@/lib/webhooks/fastAck';
+import { findCompanyId, describeBody } from '@/lib/webhooks/companyId';
 
 const ID = /^[A-Za-z0-9]{10,40}$/;
 
@@ -44,9 +45,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const provided = req.headers['x-webhook-secret'] as string | undefined;
   if (!secret || provided !== secret) return res.status(401).json({ error: 'unauthorized' });
 
-  const b: any = req.body ?? {};
-  const companyId = typeof b.companyId === 'string' ? b.companyId : '';
-  if (!ID.test(companyId)) return res.status(400).json({ error: 'companyId required' });
+  const b: any = typeof req.body === 'object' && req.body ? req.body : {};
+  const companyId = findCompanyId(req.body, req.query as Record<string, unknown>);
+  if (!companyId) {
+    console.warn(`company-changed: no company id in delivery (content-type ${req.headers['content-type'] ?? 'none'}; body ${describeBody(req.body)})`);
+    return res.status(400).json({ error: 'companyId required', received: describeBody(req.body) });
+  }
   const contactId = typeof b.contactId === 'string' && ID.test(b.contactId) ? b.contactId : undefined;
   const changes = cleanChanges(b.changes);
   const dryRun = req.query.dryRun === '1' || b.dryRun === true;
