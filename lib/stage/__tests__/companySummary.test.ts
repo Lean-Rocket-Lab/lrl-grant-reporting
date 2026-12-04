@@ -45,10 +45,11 @@ describe('computeScoreSummary', () => {
   it('a single record gives zero advancement', () => {
     const s = computeScoreSummary([rec('a', '2026-06-01', { msrl: 3, msrl_demand: 4, msrl_model: 3, msrl_operations: 2, msrl_path: 'Grow', msrl_label: 'Pilot' })]);
     expect(s).toMatchObject({
-      msrl_current: 3, msrl_initial: 3, msrl_advancement: 0, msrl_label_current: 'Pilot',
+      msrl_current: 3, msrl_initial: 3, msrl_advancement: 0,
     });
-    // Pillars and path stay on the stage record only.
-    for (const k of ['msrl_demand_current', 'msrl_model_current', 'msrl_operations_current', 'msrl_path_current']) {
+    // Pillars, path, label and next milestone stay on the stage record only.
+    for (const k of ['msrl_demand_current', 'msrl_model_current', 'msrl_operations_current', 'msrl_path_current',
+      'msrl_label_current', 'msrl_next_milestone_current']) {
       expect(s).not.toHaveProperty(k);
     }
   });
@@ -75,10 +76,10 @@ describe('computeScoreSummary', () => {
 
   it('keeps the newest non-empty text value', () => {
     const s = computeScoreSummary([
-      rec('a', '2026-01-01', { msrl: 2, msrl_next_milestone: 'Ship pilot' }),
-      rec('b', '2026-02-01', { msrl: 3, msrl_next_milestone: '' }),
+      rec('a', '2026-01-01', { trl: 2, stage_rationale: 'Pilot shipped' }),
+      rec('b', '2026-02-01', { trl: 3, stage_rationale: '' }),
     ]);
-    expect(s.msrl_next_milestone_current).toBe('Ship pilot');
+    expect(s.latest_tech_stage_rationale).toBe('Pilot shipped');
   });
 
   it('only produces keys from SUMMARY_FIELDS', () => {

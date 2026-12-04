@@ -31,7 +31,7 @@ const CATALOG: any = {
 
 const STORED: Record<string, unknown> = {
   name: 'ZZ Test Co', annual_revenue: 10000, paying_customers: '1_5', financial_statements_access: ['profit_loss'],
-  trl_current: 4, mrl_current: 3, crl_current: 2, msrl_label_current: 'MSRL 2-G', county: 'jackson',
+  trl_current: 4, mrl_current: 3, crl_current: 2, msrl_current: 2, county: 'jackson',
 };
 const client: any = { locationId: 'loc1', request: vi.fn() };
 
@@ -57,7 +57,7 @@ describe('sameStored', () => {
 describe('readReadiness', () => {
   it('returns the answers on the allowlist and the scores, not other fields', async () => {
     const r = await readReadiness('ct1', 'co1', client);
-    expect(r).toMatchObject({ companyName: 'ZZ Test Co', firstName: 'Ada', scores: { trl: '4', mrl: '3', crl: '2', msrl: 'MSRL 2-G' } });
+    expect(r).toMatchObject({ companyName: 'ZZ Test Co', firstName: 'Ada', scores: { trl: '4', mrl: '3', crl: '2', msrl: '2' } });
     expect(r!.answers).toEqual({ annual_revenue: 10000, paying_customers: '1_5', financial_statements_access: ['profit_loss'] });
   });
 

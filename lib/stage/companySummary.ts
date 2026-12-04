@@ -40,8 +40,9 @@ export interface RawStageRecord {
 export type ScoreSummary = Record<string, string | number>;
 
 /** Scale on the stage record → its company field stem. */
-// The MSRL pillar scores (demand/model/operations) and path stay on the stage record only: Zach
-// dropped them from the company on 2026-12-04 as too much to look at.
+// The MSRL pillar scores (demand/model/operations), path, label and next milestone stay on the stage
+// record only: Zach dropped them from the company on 2026-12-04 as too much to look at. The company
+// keeps MSRL Current, Initial and Advancement.
 const CURRENT_SCALES: Array<[string, string]> = [
   ['trl', 'trl'], ['mrl', 'mrl'], ['crl', 'crl'], ['msrl', 'msrl'],
 ];
@@ -49,8 +50,6 @@ const CURRENT_SCALES: Array<[string, string]> = [
 const HISTORY_SCALES = ['trl', 'mrl', 'crl', 'msrl'] as const;
 /** Text values taken from the newest record that has one: stage field → company field. */
 const LATEST_TEXT: Array<[string, string]> = [
-  ['msrl_label', 'msrl_label_current'],
-  ['msrl_next_milestone', 'msrl_next_milestone_current'],
   ['stage_rationale', 'latest_tech_stage_rationale'],
 ];
 
