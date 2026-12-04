@@ -26,7 +26,7 @@ import { resolveOptionKey, resolveOptionKeys } from '../ghl/coerce';
 import { createBusinessRecord } from '../ghl/businesses';
 import { writeRecordFields } from '../ghl/writeRecord';
 import { readRecordFields } from '../ghl/records';
-import { addContactTags, setContactBusiness, setContactCustomFields } from '../ghl/contacts';
+import { addContactTags, setContactBusiness } from '../ghl/contacts';
 import { logChange } from '../audit/log';
 import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
 import { reportSiteConversion } from '../conversions/site';
@@ -36,13 +36,6 @@ export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake_submitted';
 export const INTAKE_ACTOR = 'intake';
 /** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
 export const INTAKE_FORM_NAME = 'Website intake';
-/**
- * Contact field (LARGE_TEXT, "Intake Summary") holding every answer from the latest intake as HTML,
- * so the team notification email can show them all with one merge field ({{contact.intake_summary}}).
- * Written before the intake tag is added, so the workflow the tag starts already sees it. Skipped
- * quietly when the field doesn't exist in the location.
- */
-export const INTAKE_SUMMARY_FIELD = 'contact.intake_summary';
 
 /**
  * Company fields an intake may write: the company basics plus everything in GHL's "Intake" folder,
@@ -238,53 +231,10 @@ export interface IntakeResult {
   written?: string[];
   skipped?: Array<{ key: string; reason: string }>;
   tagged?: string;
-  /** The all-answers summary on the contact, for the team email. */
-  summary?: 'written' | 'no-field' | { error: string };
   followUp?: CompanyChangedResult | { error: string };
   /** The form_submitted key event (GA4 / LinkedIn / Meta), reported here because no GHL form or
    *  survey was submitted, so GHL's "Conversion – Form Submitted" workflow never fires. */
   conversion?: { status: string; key?: string } | { error: string };
-}
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** Pure: an answer as people read it. Option keys become their labels; lists join with commas. */
-export function displayValue(value: unknown, options?: Array<{ key: string; label: string }>): string {
-  const one = (v: unknown): string => {
-    if (v === true || v === 'true') return 'Yes';
-    if (v === false || v === 'false') return 'No';
-    const s = str(v);
-    return options?.find((o) => o.key === s || o.label === s)?.label ?? s;
-  };
-  return Array.isArray(value) ? value.map(one).filter(Boolean).join(', ') : one(value);
-}
-
-/**
- * Pure: every answer from an intake as an HTML table, contact first, then the company answers in
- * form order with the field names from GHL. Unanswered questions are left out.
- */
-export function buildIntakeSummaryHtml(
-  sub: Pick<IntakeSubmission, 'contact'>,
-  values: Record<string, unknown>,
-  catalog: CustomFieldCatalog,
-): string {
-  const rows: Array<[string, string]> = [
-    ['Name', `${str(sub.contact.firstName)} ${str(sub.contact.lastName)}`.trim()],
-    ['Email', str(sub.contact.email)],
-    ['Phone', str(sub.contact.phone)],
-  ];
-  for (const key of Array.from(INTAKE_COMPANY_FIELDS)) {
-    if (!(key in values)) continue;
-    const def = catalog.byKey[`business.${key}`];
-    const shown = displayValue(values[key], def?.options);
-    if (shown) rows.push([def?.name ?? key, shown]);
-  }
-  const td = 'padding:6px 10px;border:1px solid #e5e7eb;vertical-align:top;';
-  const body = rows
-    .filter(([, v]) => v)
-    .map(([k, v]) => `<tr><td style="${td}background:#f9fafb;font-weight:bold;width:40%;">${esc(k)}</td><td style="${td}">${esc(v).replace(/\n/g, '<br>')}</td></tr>`)
-    .join('');
-  return `<table style="border-collapse:collapse;width:100%;max-width:640px;font-family:Arial,Helvetica,sans-serif;font-size:14px;">${body}</table>`;
 }
 
 export async function processIntake(sub: IntakeSubmission, opts: { apply: boolean; client?: GhlClient } ): Promise<IntakeResult> {
@@ -346,20 +296,6 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   }).catch((e) => console.error('intake: change log write failed', e));
 
   if (existing?.businessId !== companyId) await setContactBusiness(contactId, companyId, client);
-
-  // The full answers for the team email. Best-effort: a missing field must not block the intake.
-  let summary: IntakeResult['summary'];
-  try {
-    const contactCatalog = await getCatalog('contact', { client });
-    const field = contactCatalog.byKey[INTAKE_SUMMARY_FIELD];
-    if (field) {
-      await setContactCustomFields(contactId, [{ id: field.id, value: buildIntakeSummaryHtml(sub, values, catalog) }], client);
-      summary = 'written';
-    } else summary = 'no-field';
-  } catch (e: any) {
-    summary = { error: e?.message ?? 'summary write failed' };
-  }
-
   await addContactTags(contactId, [INTAKE_TAG], client);
 
   // Rescore and bring the company's contacts up to date. Best-effort: the answers are already saved.
@@ -382,5 +318,5 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     conversion = { error: e?.message ?? 'conversion report failed' };
   }
 
-  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, summary, followUp, conversion };
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, followUp, conversion };
 }
