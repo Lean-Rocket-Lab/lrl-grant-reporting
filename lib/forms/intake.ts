@@ -234,13 +234,20 @@ export interface IntakeResult {
   skipped?: Array<{ key: string; reason: string }>;
   tagged?: string;
   opportunity?: IntakeOpportunityResult | { error: string };
-  followUp?: CompanyChangedResult | { error: string };
+  followUp?: CompanyChangedResult | { error: string } | { deferred: true };
   /** The form_submitted key event (GA4 / LinkedIn / Meta), reported here because no GHL form or
    *  survey was submitted, so GHL's "Conversion – Form Submitted" workflow never fires. */
-  conversion?: { status: string; key?: string } | { error: string };
+  conversion?: { status: string; key?: string } | { error: string } | { deferred: true };
 }
 
-export async function processIntake(sub: IntakeSubmission, opts: { apply: boolean; client?: GhlClient } ): Promise<IntakeResult> {
+/**
+ * Runs work after the response has gone out (the API route passes Vercel's `waitUntil`). Used for
+ * the slow tail of an intake: the rescore (an AI call) and the down-push take ~20s, and the visitor
+ * was watching the submit button spin for all of it.
+ */
+export type DeferWork = (label: string, work: () => Promise<void>) => void;
+
+export async function processIntake(sub: IntakeSubmission, opts: { apply: boolean; client?: GhlClient; defer?: DeferWork } ): Promise<IntakeResult> {
   const client = opts.client ?? ghl();
   const catalog = await getCatalog('business', { client });
   const { values, errors } = validateIntake(sub, catalog);
@@ -316,24 +323,36 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
 
   await addContactTags(contactId, [INTAKE_TAG], client);
 
-  // Rescore and bring the company's contacts up to date. Best-effort: the answers are already saved.
+  // Rescore and bring the company's contacts up to date, then report the conversion. Best-effort:
+  // the answers are already saved. With `defer` this runs after the response, so the visitor isn't
+  // kept waiting on the AI rescore.
   let followUp: IntakeResult['followUp'];
-  try {
-    followUp = await applyCompanyChange(companyId, { apply: true, client });
-  } catch (e: any) {
-    followUp = { error: e?.message ?? 'follow-up failed' };
-  }
-
   let conversion: IntakeResult['conversion'];
-  try {
-    const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
-    const r = await reportSiteConversion(
-      { type: 'form_submitted', contactId, formName: INTAKE_FORM_NAME, gaClientId: gaId('ga_client_id'), gaSessionId: gaId('ga_session_id') },
-      { client },
-    );
-    conversion = { status: r.status, key: r.key };
-  } catch (e: any) {
-    conversion = { error: e?.message ?? 'conversion report failed' };
+  const finish = async () => {
+    try {
+      followUp = await applyCompanyChange(companyId, { apply: true, client });
+    } catch (e: any) {
+      followUp = { error: e?.message ?? 'follow-up failed' };
+      console.error('intake: follow-up failed', e);
+    }
+    try {
+      const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
+      const r = await reportSiteConversion(
+        { type: 'form_submitted', contactId, formName: INTAKE_FORM_NAME, gaClientId: gaId('ga_client_id'), gaSessionId: gaId('ga_session_id') },
+        { client },
+      );
+      conversion = { status: r.status, key: r.key };
+    } catch (e: any) {
+      conversion = { error: e?.message ?? 'conversion report failed' };
+      console.error('intake: conversion report failed', e);
+    }
+  };
+  if (opts.defer) {
+    opts.defer(`intake follow-up ${companyId}`, finish);
+    followUp = { deferred: true };
+    conversion = { deferred: true };
+  } else {
+    await finish();
   }
 
   return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, opportunity, followUp, conversion };

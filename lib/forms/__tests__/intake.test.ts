@@ -122,6 +122,20 @@ describe('processIntake', () => {
     );
   });
 
+  it('with defer, answers after the tag and finishes the rescore and conversion afterwards', async () => {
+    const c = client();
+    const deferred: Array<() => Promise<void>> = [];
+    const r = await processIntake(good(), { apply: true, client: c, defer: (_label, work) => { deferred.push(work); } });
+    expect(r).toMatchObject({ ok: true, tagged: INTAKE_TAG, followUp: { deferred: true }, conversion: { deferred: true } });
+    expect(addContactTags).toHaveBeenCalledWith('newContact', [INTAKE_TAG], c);
+    expect(applyCompanyChange).not.toHaveBeenCalled();
+    expect(reportSiteConversion).not.toHaveBeenCalled();
+    expect(deferred).toHaveLength(1);
+    await deferred[0]();
+    expect(applyCompanyChange).toHaveBeenCalledWith('newCo', { apply: true, client: c });
+    expect(reportSiteConversion).toHaveBeenCalled();
+  });
+
   it('a failed conversion report does not fail the intake', async () => {
     vi.mocked(reportSiteConversion).mockRejectedValueOnce(new Error('ga down'));
     const r = await processIntake(good(), { apply: true, client: client() });
