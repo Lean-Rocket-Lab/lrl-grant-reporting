@@ -9,7 +9,9 @@
 // secret, deliberately not SYNC_WEBHOOK_SECRET, so the website never holds the key to /api/sync/up.
 // Header only (no `?secret=`): this caller is our own code, there is no reason to put it in a URL.
 //
-// Body: { companyId, contactId?, changes?: [{ field, from, to }] }. `changes` is what the client
+// Body: { companyId, contactId?, changes?: [{ field, from, to }] }. A GHL Custom Webhook, which can't
+// insert the company id, may instead send { companyName, companyWebsite?, companyPostalCode? }; the
+// company is then found by those (lib/webhooks/companyId.ts). `changes` is what the client
 // edited; it is only written to the change log (the page already saved it to GHL).
 //
 // Responds 202 immediately and finishes in the background, like /api/sync/up (a scoring run is one
@@ -22,6 +24,8 @@ import { logChange } from '@/lib/audit/log';
 import type { ChangeLogFieldChange } from '@/lib/audit/types';
 import { withRun, newRunId } from '@/lib/audit/context';
 import { ackAndRun, wantsAsync } from '@/lib/webhooks/fastAck';
+import { findCompanyId, describeBody, findCompanyDetails, findCompanyByDetails } from '@/lib/webhooks/companyId';
+import { ghl } from '@/lib/ghl/client';
 
 const ID = /^[A-Za-z0-9]{10,40}$/;
 
@@ -44,9 +48,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const provided = req.headers['x-webhook-secret'] as string | undefined;
   if (!secret || provided !== secret) return res.status(401).json({ error: 'unauthorized' });
 
-  const b: any = req.body ?? {};
-  const companyId = typeof b.companyId === 'string' ? b.companyId : '';
-  if (!ID.test(companyId)) return res.status(400).json({ error: 'companyId required' });
+  const b: any = typeof req.body === 'object' && req.body ? req.body : {};
+  let companyId = findCompanyId(req.body, req.query as Record<string, unknown>);
+  if (!companyId) {
+    // GHL's value picker can't insert the company's id, so its webhook sends name/website/ZIP.
+    const details = findCompanyDetails(req.body);
+    const m = await findCompanyByDetails(details, ghl()).catch((e: any) => ({ error: e?.message ?? 'lookup failed', matches: 0 }));
+    if ('id' in m) {
+      companyId = m.id;
+    } else {
+      console.warn(`company-changed: no company id in delivery and lookup failed: ${m.error} (content-type ${req.headers['content-type'] ?? 'none'}; body ${describeBody(req.body)})`);
+      return res.status(400).json({ error: `companyId required (${m.error})`, matches: m.matches, received: describeBody(req.body) });
+    }
+  }
   const contactId = typeof b.contactId === 'string' && ID.test(b.contactId) ? b.contactId : undefined;
   const changes = cleanChanges(b.changes);
   const dryRun = req.query.dryRun === '1' || b.dryRun === true;
