@@ -47,7 +47,7 @@ export const serviceKey = (label: string) =>
 
 export const FIELDS: FieldSpec[] = [
   { key: 'profile_status', name: 'Profile Status', type: 'SINGLE_OPTIONS', folder: FOLDER_INFO,
-    options: o([['pending', 'Pending'], ['approved', 'Approved'], ['published', 'Published'], ['hidden', 'Hidden']]) },
+    options: o([['pending', 'Pending'], ['published', 'Published'], ['hidden', 'Hidden']]) },
   { key: 'roles', name: 'Roles', type: 'MULTIPLE_OPTIONS', folder: FOLDER_INFO,
     options: o([['team', 'Team'], ['eir', 'EIR'], ['board', 'Board']]) },
   { key: 'job_title', name: 'Job Title', type: 'TEXT', folder: FOLDER_INFO },

@@ -11,7 +11,7 @@
 //
 // Classifies each Resource org into the 29-service taxonomy (Claude) + derives stops, writing the 7
 // readiness fields on the GHL profile record (equality-guarded ⇒ idempotent). Gate =
-// the enricher config (default profile_type = Resource AND profile_status ∈ {Approved, Published});
+// the enricher config (default profile_type = Resource AND profile_status = Published);
 // --all ignores it (and would include PERSON profiles — pair it with --only), --status a,b overrides
 // the profile_status filter, --only id,id targets records, --limit N caps. Emits reports/. Reads .env.local.
 

@@ -52,6 +52,6 @@ export function placementFor(field: string): Placement | undefined {
 }
 
 /** `profile_status` values. Only `published` shows on the site, so it is the default scope. */
-export const STATUSES = ['published', 'approved', 'pending', 'hidden'] as const;
+export const STATUSES = ['published', 'pending', 'hidden'] as const;
 export type ProfileStatus = (typeof STATUSES)[number];
 export const DEFAULT_STATUSES: ProfileStatus[] = ['published'];

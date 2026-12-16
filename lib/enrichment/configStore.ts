@@ -32,8 +32,8 @@ export const DEFAULT_ENRICHER_CONFIGS: Record<string, EnricherConfig> = {
   // Resource profiles (2026-10-23): Resources moved onto custom_objects.profiles with
   // profile_type = Resource (docs/sprints/profiles-resources-merge.md). The old
   // 'resource-tagger::custom_objects.resources' key is retired with the archived object; a stored row
-  // under that key is simply never read again. Approved AND Published, like the person tagger: the
-  // migrated resources arrived Published, and the tagger is equality-guarded so a re-run is a noop.
+  // under that key is simply never read again. Published only (2026-12-16: the Approved status was
+  // dropped; only Published shows on the site). The tagger is equality-guarded so a re-run is a noop.
   'resource-tagger::custom_objects.profiles': {
     enricher: 'resource-tagger',
     sourceObject: 'custom_objects.profiles',
@@ -43,13 +43,13 @@ export const DEFAULT_ENRICHER_CONFIGS: Record<string, EnricherConfig> = {
       combine: 'AND',
       filters: [
         { field: 'custom_objects.profiles.profile_type', anyOf: ['Resource'] },
-        { field: 'custom_objects.profiles.profile_status', anyOf: ['Approved', 'Published'] },
+        { field: 'custom_objects.profiles.profile_status', anyOf: ['Published'] },
       ],
     }],
   },
   // Profiles (2026-10-22): the readiness tagger for PERSON profiles. Same membership rule the
-  // contact tagger had (Board-only profiles are not coaches, so they get no stops), and it runs on
-  // Published as well as Approved because the 44 migrated profiles arrived already Published.
+  // contact tagger had (Board-only profiles are not coaches, so they get no stops). It runs on
+  // Published profiles only (2026-12-16: the Approved status was dropped).
   // profile_type = Person (2026-10-23) keeps it off resource profiles, which have no roles anyway.
   'profile-tagger::custom_objects.profiles': {
     enricher: 'profile-tagger',
@@ -60,7 +60,7 @@ export const DEFAULT_ENRICHER_CONFIGS: Record<string, EnricherConfig> = {
       combine: 'AND',
       filters: [
         { field: 'custom_objects.profiles.profile_type', anyOf: ['Person'] },
-        { field: 'custom_objects.profiles.profile_status', anyOf: ['Approved', 'Published'] },
+        { field: 'custom_objects.profiles.profile_status', anyOf: ['Published'] },
         { field: 'custom_objects.profiles.roles', anyOf: ['Team', 'EIR'] },
       ],
     }],
