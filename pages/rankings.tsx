@@ -17,7 +17,7 @@ import type { RankingRow } from '@/lib/rankings/service';
 import type { SaveResult } from '@/lib/rankings/service';
 
 const PUBLISHED = ['published'];
-const WITH_UNPUBLISHED = ['published', 'approved', 'pending'];
+const WITH_UNPUBLISHED = ['published', 'pending'];
 
 const card: React.CSSProperties = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, boxShadow: 'var(--shadow-sm)' };
 const eyebrow: React.CSSProperties = { fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 11, letterSpacing: '.16em', textTransform: 'uppercase', color: 'var(--brand)' };
@@ -238,7 +238,7 @@ export default function RankingsPage() {
               )}
               <label style={{ fontSize: 13, color: dirty ? 'var(--gray-400)' : 'var(--text-secondary)', display: 'inline-flex', gap: 6, alignItems: 'center' }} title={dirty ? 'Save or discard first' : undefined}>
                 <input type="checkbox" checked={showUnpublished} disabled={dirty} onChange={(e) => setShowUnpublished(e.target.checked)} />
-                Include approved &amp; pending
+                Include pending
               </label>
               <span style={{ fontSize: 12, color: 'var(--gray-500)' }}>Field <code style={{ fontFamily: 'var(--font-mono)' }}>{placement.field}</code></span>
             </div>

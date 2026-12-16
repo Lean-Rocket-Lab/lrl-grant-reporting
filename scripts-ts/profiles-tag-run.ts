@@ -1,7 +1,7 @@
 // scripts-ts/profiles-tag-run.ts — run the profile-tagger over GHL Profiles (custom_objects.profiles).
 // A copy of resources-tag-run.ts pointed at Profiles (2026-10-22).
 //
-//   npx tsx scripts-ts/profiles-tag-run.ts                       # DRY-RUN, gated (published/approved + Team/EIR)
+//   npx tsx scripts-ts/profiles-tag-run.ts                       # DRY-RUN, gated (published + Team/EIR)
 //   npx tsx scripts-ts/profiles-tag-run.ts --apply --yes         # APPLY (writes GHL!) — needs --yes
 //
 // Classifies each Profile into the service taxonomy (Claude) + derives stops on all 5 lines, MSRL

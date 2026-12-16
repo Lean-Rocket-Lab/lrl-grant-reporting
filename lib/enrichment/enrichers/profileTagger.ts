@@ -102,7 +102,7 @@ export const profileTagger: RecordEnricher = {
   name: 'profile-tagger',
   description:
     'Classify a website Profile (Team / EIR) into the service taxonomy (Claude) and derive its ' +
-    'readiness stops, MSRL included. Gate is configurable (default: published/approved, Team or EIR).',
+    'readiness stops, MSRL included. Gate is configurable (default: published, Team or EIR).',
   produces: [
     `${PROFILES_OBJECT}.service_areas`,
     ...LINE_KEYS.map((line) => `${PROFILES_OBJECT}.${LINE_STOP_BARE[line]}`),
