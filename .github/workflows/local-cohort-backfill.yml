@@ -1,0 +1,44 @@
+name: LOCAL Cohort backfill (one-off)
+
+# Fills the opportunity field "LOCAL Cohort" on existing LOCAL Fellows Bootcamp opportunities from
+# their company's county (scripts-ts/local-cohort-backfill.ts). mode=preview writes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: preview or apply
+        required: true
+        default: preview
+        type: choice
+        options: [preview, apply]
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GHL_TARGET: live
+      GHL_MAX_RPS: 3
+      GHL_API_KEY: ${{ secrets.GHL_API_KEY }}
+      GHL_LOCATION_ID: ${{ secrets.GHL_LOCATION_ID }}
+      GHL_CUSTOM_OBJECT_ID: ${{ secrets.GHL_CUSTOM_OBJECT_ID }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vite-node scripts-ts/local-cohort-backfill.ts ${{ inputs.mode == 'apply' && '--apply' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-cohort-${{ inputs.mode }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 90
