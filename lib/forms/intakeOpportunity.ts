@@ -25,6 +25,8 @@ export interface IntakeOpportunityInput {
   source: string;
   /** Another pipeline and stage, for a program application (see PROGRAMS in ./intake). */
   pipeline?: { pipelineId: string; stageId: string };
+  /** Opportunity custom fields to set, on a new opportunity AND on a reused one (e.g. LOCAL Cohort). */
+  customFields?: Array<{ id: string; value: string }>;
 }
 
 export interface IntakeOpportunityResult {
@@ -55,6 +57,7 @@ async function findOpenIntakeOpportunity(contactId: string, pipelineId: string, 
 export async function ensureIntakeOpportunity(input: IntakeOpportunityInput, client: GhlClient): Promise<IntakeOpportunityResult> {
   const pipelineId = input.pipeline?.pipelineId ?? INTAKE_PIPELINE_ID;
   const stageId = input.pipeline?.stageId ?? INTAKE_STAGE_ID;
+  const customFields = (input.customFields ?? []).map((f) => ({ id: f.id, field_value: f.value }));
   let opportunityId = await findOpenIntakeOpportunity(input.contactId, pipelineId, client);
   let created = false;
   if (!opportunityId) {
@@ -70,11 +73,21 @@ export async function ensureIntakeOpportunity(input: IntakeOpportunityInput, cli
         name: intakeOpportunityName(input.contactName, input.companyName),
         status: 'open',
         source: input.source,
+        ...(customFields.length ? { customFields } : {}),
       },
     });
     opportunityId = res?.opportunity?.id ?? res?.id ?? null;
     if (!opportunityId) throw new Error('Opportunity create returned no id');
     created = true;
+  } else if (customFields.length) {
+    // A reused opportunity gets the same fields, so a resubmission still lands in the right cohort.
+    // Partial customFields writes leave the opportunity's other fields alone (verified 2026-11-20).
+    await client.request<any>({
+      method: 'PUT',
+      path: `/opportunities/${opportunityId}`,
+      autoLocation: false,
+      body: { customFields },
+    });
   }
 
   let company: string;

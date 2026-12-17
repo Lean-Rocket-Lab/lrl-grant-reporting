@@ -1,5 +1,19 @@
 # PROJECT STATE — LRL Operations Platform
 
+> **2026-12-17 — LOCAL pipeline cleanup: Hillsdale cohort field + acceptance dates on downstream stages.**
+> Zach cut the LOCAL Fellows Bootcamp pipeline (`Ewioq7ycVmNpJ9oCM3JC`) to Application Submitted
+> (`d2bb33ec…`) / Pitch Scheduled / Selected for Bootcamp (`ef82e391…`, unchanged id) / Fellow Alumni
+> (`1cb827ed…`, was Bootcamp Completed) / Closed lost, and moved all 97 opportunities (52 Fellow Alumni,
+> 45 Closed lost). Checked: the stage webhook still fires (`/api/opportunity-sync` in the 20:20 UTC logs),
+> the Selected and Fellow Alumni routes still match, and LOCAL acceptance records are still 52, none new.
+> New opportunity field **LOCAL Cohort** (`HhS8bdVliFUkC4WbmbNg`, `opportunity.local_cohort`, single
+> select Jackson / Hillsdale / Lenawee & Hillsdale). The Hillsdale application (`PROGRAMS.local_hillsdale_2027`)
+> sets it to Hillsdale on create and on a reused opportunity. The Jackson GHL form's workflow must set
+> Jackson (GHL workflows can't be edited from the API). **Fix:** a downstream (impliesAcceptance) stage now
+> dates a NEW enrollment from the opportunity's creation on the webhook path too, not only on backfill;
+> before, a fellow moved straight to Fellow Alumni got the day of the move as their acceptance date.
+> DB route rows for the deleted stages are dead (never match); left in place.
+
 > **2026-11-25 (late) — Marketing list triggers: forms + events LIVE + VERIFIED (`8226c51`, fix `549369e`).** New `lib/lists/` (fields,
 > rules, eventMap, apply, triggers) puts contacts on the "List - X" checkbox fields from webhooks that
 > already arrive: every form/survey submission (`/api/conversion-sync`; form id from contact

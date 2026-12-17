@@ -149,10 +149,14 @@ export async function ingestOpportunity(
     };
   }
 
-  // A backfill sees only where the opportunity is NOW. If the routed stage is a downstream one, the
-  // last stage change is some later move, not the acceptance — so fall back to when the opportunity
-  // was created and say so rather than publishing a confident wrong date.
-  const isDownstream = Boolean(opts.backfill && route.defaults?.impliesAcceptance);
+  // A downstream stage (one that only IMPLIES acceptance, e.g. "Fellow Alumni") never carries the
+  // acceptance moment: on a backfill its last stage change is some later move, and on the webhook
+  // path it is the move INTO that later stage. So fall back to when the opportunity was created and
+  // say so rather than publishing a confident wrong date. This only matters when no enrollment
+  // exists yet (the date is onlyIfAbsent): an opportunity that went through "Selected for Bootcamp"
+  // already has its exact date. It used to apply to backfills only, which would have dated a fellow
+  // moved straight to Fellow Alumni (as on the Dec 17 pipeline cleanup) to the day of the cleanup.
+  const isDownstream = Boolean(route.defaults?.impliesAcceptance);
   const exactDate = opp.lastStageChangeAt;
   const date = isDownstream ? (opp.createdAt ?? exactDate) : (exactDate ?? opp.createdAt);
   if (!date) return { ...base, status: 'skipped', reason: 'no-date', route: routeInfo };
@@ -170,7 +174,7 @@ export async function ingestOpportunity(
     activity_name: activityName,
     ...(route.program?.length ? { program__grant_association: route.program } : {}),
     ...(isDownstream
-      ? { activity_notes: `Enrollment inferred from the later stage "${route.matchLabel ?? opp.pipelineStageId}" during backfill; date is the opportunity's creation date, not the exact acceptance date.` }
+      ? { activity_notes: `Enrollment inferred from the later stage "${route.matchLabel ?? opp.pipelineStageId}"${opts.backfill ? ' during backfill' : ''}; date is the opportunity's creation date, not the exact acceptance date.` }
       : {}),
     ...(route.defaults ?? {}),
   };

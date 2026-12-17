@@ -19,6 +19,7 @@ const fakeClient = (existing: any[] = []) => {
       calls.push(opts);
       if (opts.path === '/opportunities/search') return { opportunities: existing };
       if (opts.path === '/opportunities/' && opts.method === 'POST') return { opportunity: { id: 'NEWOPP' } };
+      if (opts.method === 'PUT' && String(opts.path).startsWith('/opportunities/')) return { opportunity: { id: opts.path.split('/')[2] } };
       throw new Error(`unexpected ${opts.method ?? 'GET'} ${opts.path}`);
     }),
   } as any;
@@ -65,6 +66,27 @@ describe('ensureIntakeOpportunity', () => {
     expect(r.opportunityId).toBe('OLD');
     expect(r.created).toBe(false);
     expect(c.calls.some((x: any) => x.method === 'POST')).toBe(false);
+  });
+
+  it('sets custom fields on a new opportunity (LOCAL Cohort)', async () => {
+    const c = fakeClient();
+    await ensureIntakeOpportunity({ ...input, pipeline: { pipelineId: 'P2', stageId: 'S2' }, customFields: [{ id: 'F1', value: 'Hillsdale' }] }, c);
+    const post = c.calls.find((x: any) => x.method === 'POST');
+    expect(post.body.customFields).toEqual([{ id: 'F1', field_value: 'Hillsdale' }]);
+  });
+
+  it('sets the same custom fields on a reused opportunity', async () => {
+    const c = fakeClient([{ id: 'OLD', pipelineId: 'P2', contactId: 'C1' }]);
+    const r = await ensureIntakeOpportunity({ ...input, pipeline: { pipelineId: 'P2', stageId: 'S2' }, customFields: [{ id: 'F1', value: 'Hillsdale' }] }, c);
+    expect(r).toMatchObject({ opportunityId: 'OLD', created: false });
+    const put = c.calls.find((x: any) => x.method === 'PUT');
+    expect(put).toMatchObject({ path: '/opportunities/OLD', body: { customFields: [{ id: 'F1', field_value: 'Hillsdale' }] } });
+  });
+
+  it('sends no customFields when there are none', async () => {
+    const c = fakeClient([{ id: 'OLD', pipelineId: INTAKE_PIPELINE_ID, contactId: 'C1' }]);
+    await ensureIntakeOpportunity(input, c);
+    expect(c.calls.some((x: any) => x.method === 'PUT')).toBe(false);
   });
 
   it('reports an existing company link as already linked', async () => {

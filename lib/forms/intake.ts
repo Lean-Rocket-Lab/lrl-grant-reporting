@@ -47,8 +47,19 @@ export const INTAKE_ACTOR = 'intake';
  * opportunity in the program's pipeline instead of the intake pipeline. Explicit on purpose: an
  * unknown program is an error, never a silent general intake.
  */
-export const PROGRAMS: Readonly<Record<string, { tag: string; pipelineId: string; stageId: string; formName: string }>> = {
-  // LOCAL Fellows Bootcamp pipeline, "Hillsdale Applications" stage.
+/** Opportunity field "LOCAL Cohort" (single select: Jackson / Hillsdale / Lenawee & Hillsdale), created
+ *  2026-12-17. Jackson and Hillsdale applicants share the LOCAL Fellows Bootcamp pipeline; this is how
+ *  the board, filters and reports tell them apart (Zach, Dec 17). */
+export const LOCAL_COHORT_FIELD_ID = 'HhS8bdVliFUkC4WbmbNg';
+
+export const PROGRAMS: Readonly<Record<string, {
+  tag: string; pipelineId: string; stageId: string; formName: string;
+  /** Opportunity custom fields set when the application opens (or reuses) its opportunity. */
+  opportunityFields?: Array<{ id: string; value: string }>;
+}>> = {
+  // LOCAL Fellows Bootcamp pipeline, first stage ("Application Submitted"), LOCAL Cohort = Hillsdale.
+  // The pipeline was cut down to Application Submitted / Pitch Scheduled / Selected for Bootcamp /
+  // Fellow Alumni / Closed lost on Dec 17; the stage ids below survived that.
   local_hillsdale_2027: {
     tag: 'local_hillsdale_applicant',
     // Its own label in GA4 (lrl_form), Meta (content_name), the dedupe key and the opportunity
@@ -56,6 +67,7 @@ export const PROGRAMS: Readonly<Record<string, { tag: string; pipelineId: string
     formName: 'LOCAL Hillsdale application',
     pipelineId: 'Ewioq7ycVmNpJ9oCM3JC',
     stageId: 'd2bb33ec-a3f1-4064-a8e6-f5f7cc18f7f1',
+    opportunityFields: [{ id: LOCAL_COHORT_FIELD_ID, value: 'Hillsdale' }],
   },
 };
 export const PROGRAM_TAGS: Readonly<Record<string, string>> = Object.fromEntries(
@@ -424,6 +436,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
       {
         contactId, companyId, contactName, companyName: str(values.name), source: formNameFor(sub),
         ...(sub.program ? { pipeline: { pipelineId: PROGRAMS[sub.program].pipelineId, stageId: PROGRAMS[sub.program].stageId } } : {}),
+        ...(sub.program && PROGRAMS[sub.program].opportunityFields ? { customFields: PROGRAMS[sub.program].opportunityFields } : {}),
       },
       client,
     );

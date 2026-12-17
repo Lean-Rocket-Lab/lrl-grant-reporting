@@ -40,11 +40,17 @@ interface Seed {
 
 const SEEDS: Seed[] = [
   // ---- LOCAL Fellows Bootcamp — enrollment ----
+  // 2026-12-17: Zach cut the pipeline to Application Submitted / Pitch Scheduled / Selected for
+  // Bootcamp / Fellow Alumni / Closed lost. "Selected for Bootcamp" (exact acceptance date) and the
+  // renamed "Fellow Alumni" (was Bootcamp Completed, same id, implies acceptance) are the live
+  // routes. The other downstream stage ids below no longer exist; their rows never match and are
+  // kept only so a re-seed doesn't need a delete. Every 2026 opportunity is Jackson or Hillsdale,
+  // told apart by the opportunity field LOCAL Cohort, not by stage.
   { stageId: 'ef82e391-afcf-4ae6-b310-35d19d76cb3f', label: 'LOCAL · Selected for Bootcamp', activityType: 'program_acceptance', program: ['local'] },
   { stageId: 'b711e457-ad8e-465d-ad58-47649670dbf4', label: 'LOCAL · Milestones Identified', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
   { stageId: '654dda8c-5371-43eb-b890-dbf3440a8e07', label: 'LOCAL · Milestones Completed', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
   { stageId: 'df4b9bcd-0520-486f-8e6a-c05061c0df28', label: 'LOCAL · Received Milestone Grant', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
-  { stageId: '1cb827ed-4669-41a0-919b-d97c4d9830f4', label: 'LOCAL · Bootcamp Completed', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
+  { stageId: '1cb827ed-4669-41a0-919b-d97c4d9830f4', label: 'LOCAL · Fellow Alumni', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
   { stageId: '182c23ea-be78-4b0c-ad90-a308c22ac989', label: 'LOCAL · Loan Closed', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
   { stageId: '94cda531-f390-49af-ae1d-9798af51d2f3', label: 'LOCAL · Loan Applied For', activityType: 'program_acceptance', program: ['local'], defaults: { impliesAcceptance: true } },
 

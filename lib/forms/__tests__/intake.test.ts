@@ -142,7 +142,10 @@ describe('processIntake', () => {
     expect(addContactTags).toHaveBeenCalledWith('newContact', ['local_hillsdale_applicant'], c);
     expect(addContactTags).not.toHaveBeenCalledWith(expect.anything(), [INTAKE_TAG], expect.anything());
     expect(ensureIntakeOpportunity).toHaveBeenCalledWith(
-      expect.objectContaining({ pipeline: { pipelineId: 'Ewioq7ycVmNpJ9oCM3JC', stageId: 'd2bb33ec-a3f1-4064-a8e6-f5f7cc18f7f1' } }),
+      expect.objectContaining({
+        pipeline: { pipelineId: 'Ewioq7ycVmNpJ9oCM3JC', stageId: 'd2bb33ec-a3f1-4064-a8e6-f5f7cc18f7f1' },
+        customFields: [{ id: 'HhS8bdVliFUkC4WbmbNg', value: 'Hillsdale' }],
+      }),
       c,
     );
   });

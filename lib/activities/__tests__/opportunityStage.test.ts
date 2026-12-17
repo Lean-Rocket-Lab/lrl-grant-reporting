@@ -128,6 +128,16 @@ describe('ingestOpportunity', () => {
     expect(values.activity_notes).toMatch(/inferred|approximate/i);
   });
 
+  it('dates a downstream stage from creation on the LIVE path too (moved straight to Fellow Alumni)', async () => {
+    mockRoute.mockResolvedValue(DOWNSTREAM);
+    const r = await ingestOpportunity(opp({ pipelineStageId: 'stage-completed' }), { client });
+    expect(r.approximateDate).toBe(true);
+    const values = mockUpsert.mock.calls[0][1].values;
+    expect(values.activity_date).toBe('2026-03-09T13:32:22.100Z');
+    expect(values.activity_notes).toMatch(/inferred/i);
+    expect(values.activity_notes).not.toMatch(/backfill/i);
+  });
+
   it('keeps the exact date when the routed stage is the CURRENT one, even in a backfill', async () => {
     const r = await ingestOpportunity(opp(), { client, backfill: true });
     expect(r.approximateDate).toBe(false);
