@@ -8,10 +8,12 @@
 //   3. find the company: the contact's own company, else one with the same website domain, else create
 //   4. write the answers to the COMPANY and record them in the change log
 //   5. link the contact to the company
-//   6. open the intake opportunity, linked to the contact AND the company (lib/forms/intakeOpportunity.ts)
+//   6. open the intake opportunity, linked to the contact AND the company (lib/forms/intakeOpportunity.ts);
+//      a program application opens it in its program's pipeline instead
 //   7. rescore the company and bring its contacts up to date (applyCompanyChange)
 //   8. add the intake tag; the GHL intake workflow triggers on it and its team email reads the
-//      scores, so the tag waits for the rescore
+//      scores, so the tag waits for the rescore (a program application gets its program's tag
+//      instead, see PROGRAM_TAGS)
 //
 // Why email only: a phone match once attached one client's business details to a stranger's
 // contact. Why not company NAME: a typo or a common name would attach a client to the wrong
@@ -37,6 +39,29 @@ import { ensureIntakeOpportunity, type IntakeOpportunityResult } from './intakeO
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
 export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake_submitted';
 export const INTAKE_ACTOR = 'intake';
+
+/**
+ * Program applications built on the intake form (leanrocketlab.org, lib/intake-programs.ts there).
+ * Each one tags the contact with its OWN tag instead of INTAKE_TAG, so the intake workflow (team
+ * notification + "book your intake meeting" email) does not run for applicants, and opens its
+ * opportunity in the program's pipeline instead of the intake pipeline. Explicit on purpose: an
+ * unknown program is an error, never a silent general intake.
+ */
+export const PROGRAMS: Readonly<Record<string, { tag: string; pipelineId: string; stageId: string }>> = {
+  // LOCAL Fellows Bootcamp pipeline, "Hillsdale Applications" stage.
+  local_hillsdale_2027: {
+    tag: 'local_hillsdale_applicant',
+    pipelineId: 'Ewioq7ycVmNpJ9oCM3JC',
+    stageId: 'd2bb33ec-a3f1-4064-a8e6-f5f7cc18f7f1',
+  },
+};
+export const PROGRAM_TAGS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(PROGRAMS).map(([k, v]) => [k, v.tag]),
+);
+
+export function tagFor(sub: Pick<IntakeSubmission, 'program'>): string {
+  return sub.program ? PROGRAM_TAGS[sub.program] : INTAKE_TAG;
+}
 /** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
 export const INTAKE_FORM_NAME = 'Website intake';
 
@@ -76,6 +101,8 @@ export interface IntakeSubmission {
   agreement?: { accepted: boolean; name: string; at?: string };
   /** Page URL and UTM parameters, kept with the change log entry. */
   attribution?: Record<string, string>;
+  /** A program application (PROGRAM_TAGS key): tagged with the program's tag instead of INTAKE_TAG. */
+  program?: string;
 }
 
 export interface FieldError { field: string; message: string }
@@ -95,6 +122,7 @@ export function validateIntake(sub: IntakeSubmission, catalog: CustomFieldCatalo
   if (!str(c.lastName)) errors.push({ field: 'contact.lastName', message: 'Last name is required.' });
   if (!EMAIL.test(str(c.email))) errors.push({ field: 'contact.email', message: 'A valid email is required.' });
   if (!sub?.agreement?.accepted || !str(sub.agreement.name)) errors.push({ field: 'agreement', message: 'Please accept the agreement and type your name.' });
+  if (sub?.program != null && !Object.prototype.hasOwnProperty.call(PROGRAMS, sub.program)) errors.push({ field: 'program', message: 'Unknown program.' });
 
   const values: Record<string, unknown> = {};
   const company = sub?.company ?? {};
@@ -269,7 +297,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   }
 
   if (!opts.apply) {
-    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: INTAKE_TAG };
+    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: tagFor(sub) };
   }
 
   const contactId = existing?.id ?? (await createContact(sub.contact, client));
@@ -314,7 +342,10 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   try {
     const contactName = `${str(sub.contact.firstName)} ${str(sub.contact.lastName)}`;
     opportunity = await ensureIntakeOpportunity(
-      { contactId, companyId, contactName, companyName: str(values.name), source: INTAKE_FORM_NAME },
+      {
+        contactId, companyId, contactName, companyName: str(values.name), source: INTAKE_FORM_NAME,
+        ...(sub.program ? { pipeline: { pipelineId: PROGRAMS[sub.program].pipelineId, stageId: PROGRAMS[sub.program].stageId } } : {}),
+      },
       client,
     );
   } catch (e: any) {
@@ -337,7 +368,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
       followUp = { error: e?.message ?? 'follow-up failed' };
       console.error('intake: follow-up failed', e);
     }
-    await addContactTags(contactId, [INTAKE_TAG], client);
+    await addContactTags(contactId, [tagFor(sub)], client);
     try {
       const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
       const r = await reportSiteConversion(
@@ -358,5 +389,5 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     await finish();
   }
 
-  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, opportunity, followUp, conversion };
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: tagFor(sub), opportunity, followUp, conversion };
 }

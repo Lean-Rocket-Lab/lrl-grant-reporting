@@ -23,6 +23,8 @@ export interface IntakeOpportunityInput {
   contactName: string;
   companyName: string;
   source: string;
+  /** Another pipeline and stage, for a program application (see PROGRAMS in ./intake). */
+  pipeline?: { pipelineId: string; stageId: string };
 }
 
 export interface IntakeOpportunityResult {
@@ -39,19 +41,21 @@ export function intakeOpportunityName(contactName: string, companyName: string):
   return company ? `${who} from ${company}` : who;
 }
 
-async function findOpenIntakeOpportunity(contactId: string, client: GhlClient): Promise<string | null> {
+async function findOpenIntakeOpportunity(contactId: string, pipelineId: string, client: GhlClient): Promise<string | null> {
   const res = await client.request<any>({
     path: '/opportunities/search',
-    params: { location_id: client.locationId, contact_id: contactId, pipeline_id: INTAKE_PIPELINE_ID, status: 'open', limit: 20 },
+    params: { location_id: client.locationId, contact_id: contactId, pipeline_id: pipelineId, status: 'open', limit: 20 },
     autoLocation: false,
   });
   const opps: any[] = res?.opportunities ?? [];
-  const match = opps.find((o) => o?.pipelineId === INTAKE_PIPELINE_ID && (o?.contactId ?? o?.contact?.id) === contactId);
+  const match = opps.find((o) => o?.pipelineId === pipelineId && (o?.contactId ?? o?.contact?.id) === contactId);
   return match?.id ?? null;
 }
 
 export async function ensureIntakeOpportunity(input: IntakeOpportunityInput, client: GhlClient): Promise<IntakeOpportunityResult> {
-  let opportunityId = await findOpenIntakeOpportunity(input.contactId, client);
+  const pipelineId = input.pipeline?.pipelineId ?? INTAKE_PIPELINE_ID;
+  const stageId = input.pipeline?.stageId ?? INTAKE_STAGE_ID;
+  let opportunityId = await findOpenIntakeOpportunity(input.contactId, pipelineId, client);
   let created = false;
   if (!opportunityId) {
     const res = await client.request<any>({
@@ -60,8 +64,8 @@ export async function ensureIntakeOpportunity(input: IntakeOpportunityInput, cli
       autoLocation: false,
       body: {
         locationId: client.locationId,
-        pipelineId: INTAKE_PIPELINE_ID,
-        pipelineStageId: INTAKE_STAGE_ID,
+        pipelineId,
+        pipelineStageId: stageId,
         contactId: input.contactId,
         name: intakeOpportunityName(input.contactName, input.companyName),
         status: 'open',
