@@ -32,7 +32,7 @@ const CATALOG: any = {
     def('independent_validation_company', 'MULTIPLE_OPTIONS', ['None', 'Grant', 'Award']),
     def('date_of_initial_intake', 'DATE'), def('county', 'SINGLE_OPTIONS', ['Jackson']),
     def('fte_current', 'NUMERICAL'), def('full_time_employees', 'NUMERICAL'), def('part_time_employees', 'NUMERICAL'),
-    def('sbsh_assistance_sought', 'MULTIPLE_OPTIONS', ['Marketing', 'Networking', 'Other']), def('dba', 'TEXT'),
+    def('sbsh_assistance_sought', 'MULTIPLE_OPTIONS', ['Marketing', 'Networking', 'Other']), def('dba', 'TEXT'), def('owner_name', 'TEXT'),
   ]),
 };
 
@@ -79,9 +79,9 @@ describe('SBSH 2.0 headcounts', () => {
   });
 
   it('writes the headcounts, the SBSH answers and the FTE they add up to', () => {
-    const { values, errors } = validateIntake(good({ company: { name: 'X', dba: 'X Bakery', full_time_employees: '2', part_time_employees: '1', sbsh_assistance_sought: ['Marketing', 'Other'] } }), CATALOG);
+    const { values, errors } = validateIntake(good({ company: { name: 'X', dba: 'X Bakery', owner_name: 'Grace Hopper', full_time_employees: '2', part_time_employees: '1', sbsh_assistance_sought: ['Marketing', 'Other'] } }), CATALOG);
     expect(errors).toEqual([]);
-    expect(values).toMatchObject({ dba: 'X Bakery', full_time_employees: 2, part_time_employees: 1, fte_current: 2.5, sbsh_assistance_sought: ['marketing', 'other'] });
+    expect(values).toMatchObject({ dba: 'X Bakery', owner_name: 'Grace Hopper', full_time_employees: 2, part_time_employees: 1, fte_current: 2.5, sbsh_assistance_sought: ['marketing', 'other'] });
   });
 
   it('keeps an FTE the form sent itself', () => {

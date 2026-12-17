@@ -87,7 +87,7 @@ export const INTAKE_COMPANY_FIELDS: ReadonlySet<string> = new Set([
   // SBSH 2.0 unified intake (MEDC), added Dec 2026. fte_current is worked out from the two
   // headcounts when the form sends them instead (see fteFromHeadcount).
   'full_time_employees', 'part_time_employees', 'dba', 'sbsh_assistance_sought', 'sbsh_assistance_other',
-  'sbsh_technology_use', 'sbsh_technology_other', 'disabled_veteran_owned', 'lgbtq_owned',
+  'sbsh_technology_use', 'sbsh_technology_other', 'disabled_veteran_owned', 'lgbtq_owned', 'owner_name',
 ]);
 
 /**
