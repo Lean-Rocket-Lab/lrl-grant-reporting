@@ -49,6 +49,8 @@ export interface ReadinessCompany {
   /** Stored values for READINESS_COMPANY_FIELDS: option key(s), numbers, text. Missing = unanswered. */
   answers: Record<string, unknown>;
   scores: { trl: string; mrl: string; crl: string; msrl: string };
+  /** The latest scoring rationale (written for the client), shown on the intake welcome page. */
+  rationale: string;
 }
 
 /**
@@ -92,6 +94,7 @@ export async function readReadiness(contactId: string, companyId: string | null 
       crl: str(r.get('crl_current')),
       msrl: str(r.get('msrl_current')),
     },
+    rationale: str(r.get('latest_tech_stage_rationale')),
   };
 }
 
