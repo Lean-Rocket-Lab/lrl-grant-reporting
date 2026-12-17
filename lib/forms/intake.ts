@@ -9,8 +9,9 @@
 //   4. write the answers to the COMPANY and record them in the change log
 //   5. link the contact to the company
 //   6. open the intake opportunity, linked to the contact AND the company (lib/forms/intakeOpportunity.ts)
-//   7. add the intake tag; the GHL intake-meeting workflow triggers on it
-//   8. rescore the company and bring its contacts up to date (applyCompanyChange)
+//   7. rescore the company and bring its contacts up to date (applyCompanyChange)
+//   8. add the intake tag; the GHL intake workflow triggers on it and its team email reads the
+//      scores, so the tag waits for the rescore
 //
 // Why email only: a phone match once attached one client's business details to a stranger's
 // contact. Why not company NAME: a typo or a common name would attach a client to the wrong
@@ -321,11 +322,12 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     console.error('intake: opportunity failed', e);
   }
 
-  await addContactTags(contactId, [INTAKE_TAG], client);
-
-  // Rescore and bring the company's contacts up to date, then report the conversion. Best-effort:
-  // the answers are already saved. With `defer` this runs after the response, so the visitor isn't
-  // kept waiting on the AI rescore.
+  // Rescore and bring the company's contacts up to date, THEN add the intake tag, then report the
+  // conversion. The tag starts the GHL workflow that sends the team notification email, and that
+  // email reads TRL/MRL/CRL/MSRL and the rationale from the company: tagging before the rescore
+  // sent the email with blank scores. The rescore is best-effort (the answers are already saved),
+  // so a failed rescore still tags. With `defer` all of this runs after the response, so the
+  // visitor isn't kept waiting on the AI rescore.
   let followUp: IntakeResult['followUp'];
   let conversion: IntakeResult['conversion'];
   const finish = async () => {
@@ -335,6 +337,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
       followUp = { error: e?.message ?? 'follow-up failed' };
       console.error('intake: follow-up failed', e);
     }
+    await addContactTags(contactId, [INTAKE_TAG], client);
     try {
       const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
       const r = await reportSiteConversion(

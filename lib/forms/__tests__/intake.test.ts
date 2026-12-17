@@ -122,18 +122,27 @@ describe('processIntake', () => {
     );
   });
 
-  it('with defer, answers after the tag and finishes the rescore and conversion afterwards', async () => {
+  it('with defer, answers first, then rescores, tags and reports the conversion afterwards', async () => {
     const c = client();
     const deferred: Array<() => Promise<void>> = [];
     const r = await processIntake(good(), { apply: true, client: c, defer: (_label, work) => { deferred.push(work); } });
     expect(r).toMatchObject({ ok: true, tagged: INTAKE_TAG, followUp: { deferred: true }, conversion: { deferred: true } });
-    expect(addContactTags).toHaveBeenCalledWith('newContact', [INTAKE_TAG], c);
+    expect(addContactTags).not.toHaveBeenCalled();
     expect(applyCompanyChange).not.toHaveBeenCalled();
     expect(reportSiteConversion).not.toHaveBeenCalled();
     expect(deferred).toHaveLength(1);
     await deferred[0]();
     expect(applyCompanyChange).toHaveBeenCalledWith('newCo', { apply: true, client: c });
+    expect(addContactTags).toHaveBeenCalledWith('newContact', [INTAKE_TAG], c);
     expect(reportSiteConversion).toHaveBeenCalled();
+  });
+
+  it('tags only after the rescore, so the team email finds the scores', async () => {
+    const order: string[] = [];
+    vi.mocked(applyCompanyChange).mockImplementationOnce(async () => { order.push('rescore'); return {} as any; });
+    (addContactTags as any).mockImplementationOnce(async () => { order.push('tag'); });
+    await processIntake(good(), { apply: true, client: client() });
+    expect(order).toEqual(['rescore', 'tag']);
   });
 
   it('a failed conversion report does not fail the intake', async () => {
@@ -187,6 +196,7 @@ describe('processIntake', () => {
     const r = await processIntake(good(), { apply: true, client: client() });
     expect(r.ok).toBe(true);
     expect(r.followUp).toEqual({ error: 'anthropic down' });
+    expect(addContactTags).toHaveBeenCalled();
   });
 
   it('opens the intake opportunity for the contact and company before tagging', async () => {
