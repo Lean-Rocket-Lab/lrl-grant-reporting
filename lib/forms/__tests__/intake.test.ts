@@ -19,7 +19,7 @@ import { addContactTags, setContactBusiness } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
 import { reportSiteConversion } from '../../conversions/site';
 import { ensureIntakeOpportunity } from '../intakeOpportunity';
-import { validateIntake, domainOf, processIntake, INTAKE_TAG, PROGRAM_TAGS, type IntakeSubmission } from '../intake';
+import { validateIntake, domainOf, processIntake, fteFromHeadcount, INTAKE_TAG, PROGRAM_TAGS, type IntakeSubmission } from '../intake';
 
 const def = (key: string, dataType: string, options?: string[]) =>
   [`business.${key}`, { id: key, name: key, fieldKey: `business.${key}`, dataType, options: options?.map((l) => ({ key: l.toLowerCase().replace(/[^a-z0-9]+/g, '_'), label: l })) }];
@@ -31,6 +31,8 @@ const CATALOG: any = {
     def('annual_revenue', 'NUMERICAL'), def('date_of_incorporation', 'DATE'),
     def('independent_validation_company', 'MULTIPLE_OPTIONS', ['None', 'Grant', 'Award']),
     def('date_of_initial_intake', 'DATE'), def('county', 'SINGLE_OPTIONS', ['Jackson']),
+    def('fte_current', 'NUMERICAL'), def('full_time_employees', 'NUMERICAL'), def('part_time_employees', 'NUMERICAL'),
+    def('sbsh_assistance_sought', 'MULTIPLE_OPTIONS', ['Marketing', 'Networking', 'Other']), def('dba', 'TEXT'),
   ]),
 };
 
@@ -66,6 +68,25 @@ describe('validateIntake', () => {
   it('rejects bad numbers and dates', () => {
     const { errors } = validateIntake(good({ company: { name: 'X', annual_revenue: 'lots', date_of_incorporation: '19/01/2019' } }), CATALOG);
     expect(errors.map((e) => e.field)).toEqual(['company.annual_revenue', 'company.date_of_incorporation']);
+  });
+});
+
+describe('SBSH 2.0 headcounts', () => {
+  it('works out FTE from full-time plus half of part-time', () => {
+    expect(fteFromHeadcount({ full_time_employees: 2, part_time_employees: 3 })).toBe(3.5);
+    expect(fteFromHeadcount({ part_time_employees: 1 })).toBe(0.5);
+    expect(fteFromHeadcount({})).toBeUndefined();
+  });
+
+  it('writes the headcounts, the SBSH answers and the FTE they add up to', () => {
+    const { values, errors } = validateIntake(good({ company: { name: 'X', dba: 'X Bakery', full_time_employees: '2', part_time_employees: '1', sbsh_assistance_sought: ['Marketing', 'Other'] } }), CATALOG);
+    expect(errors).toEqual([]);
+    expect(values).toMatchObject({ dba: 'X Bakery', full_time_employees: 2, part_time_employees: 1, fte_current: 2.5, sbsh_assistance_sought: ['marketing', 'other'] });
+  });
+
+  it('keeps an FTE the form sent itself', () => {
+    const { values } = validateIntake(good({ company: { name: 'X', fte_current: '4', full_time_employees: '2' } }), CATALOG);
+    expect(values.fte_current).toBe(4);
   });
 });
 

@@ -84,7 +84,24 @@ export const INTAKE_COMPANY_FIELDS: ReadonlySet<string> = new Set([
   'financial_statements_access', 'physical_footprint',
   // MSRL owner questions (company-only, no sync rows)
   'msrl_owner_path', 'msrl_owner_goals',
+  // SBSH 2.0 unified intake (MEDC), added Dec 2026. fte_current is worked out from the two
+  // headcounts when the form sends them instead (see fteFromHeadcount).
+  'full_time_employees', 'part_time_employees', 'dba', 'sbsh_assistance_sought', 'sbsh_assistance_other',
+  'sbsh_technology_use', 'sbsh_technology_other', 'disabled_veteran_owned', 'lgbtq_owned',
 ]);
+
+/**
+ * FTE from SBSH headcounts: full-time plus half of part-time, to one decimal. The readiness scores
+ * read fte_current, and the intake asks MEDC's two headcounts instead of an FTE number. Undefined
+ * when neither count was given.
+ */
+export function fteFromHeadcount(values: Record<string, unknown>): number | undefined {
+  const ft = values.full_time_employees;
+  const pt = values.part_time_employees;
+  if (typeof ft !== 'number' && typeof pt !== 'number') return undefined;
+  const n = (typeof ft === 'number' ? ft : 0) + (typeof pt === 'number' ? pt : 0) / 2;
+  return Math.round(n * 10) / 10;
+}
 
 export interface IntakeContact {
   firstName: string;
@@ -131,6 +148,10 @@ export function validateIntake(sub: IntakeSubmission, catalog: CustomFieldCatalo
   const checked = validateCompanyAnswers(company, INTAKE_COMPANY_FIELDS, catalog);
   Object.assign(values, checked.values);
   errors.push(...checked.errors);
+  if (values.fte_current === undefined) {
+    const fte = fteFromHeadcount(values);
+    if (fte !== undefined && catalog.byKey['business.fte_current']) values.fte_current = fte;
+  }
   return { values, errors };
 }
 
