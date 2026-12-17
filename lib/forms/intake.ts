@@ -9,7 +9,8 @@
 //   4. write the answers to the COMPANY and record them in the change log
 //   5. link the contact to the company
 //   6. open the intake opportunity, linked to the contact AND the company (lib/forms/intakeOpportunity.ts)
-//   7. add the intake tag; the GHL intake-meeting workflow triggers on it
+//   7. add the intake tag; the GHL intake-meeting workflow triggers on it (a program application gets
+//      its program's tag instead, see PROGRAM_TAGS)
 //   8. rescore the company and bring its contacts up to date (applyCompanyChange)
 //
 // Why email only: a phone match once attached one client's business details to a stranger's
@@ -36,6 +37,21 @@ import { ensureIntakeOpportunity, type IntakeOpportunityResult } from './intakeO
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
 export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake_submitted';
 export const INTAKE_ACTOR = 'intake';
+
+/**
+ * Program applications built on the intake form (leanrocketlab.org, lib/intake-programs.ts there).
+ * Each one tags the contact with its OWN tag instead of INTAKE_TAG, so the intake workflow (team
+ * notification + "book your intake meeting" email) does not run for applicants. Explicit on
+ * purpose: an unknown program is an error, never a silent general intake.
+ */
+export const PROGRAM_TAGS: Readonly<Record<string, string>> = {
+  local_hillsdale_2027: 'local_hillsdale_applicant',
+};
+
+/** The tag a submission gets: its program's tag, else the intake tag. */
+export function tagFor(sub: Pick<IntakeSubmission, 'program'>): string {
+  return sub.program ? PROGRAM_TAGS[sub.program] : INTAKE_TAG;
+}
 /** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
 export const INTAKE_FORM_NAME = 'Website intake';
 
@@ -75,6 +91,8 @@ export interface IntakeSubmission {
   agreement?: { accepted: boolean; name: string; at?: string };
   /** Page URL and UTM parameters, kept with the change log entry. */
   attribution?: Record<string, string>;
+  /** A program application (PROGRAM_TAGS key): tagged with the program's tag instead of INTAKE_TAG. */
+  program?: string;
 }
 
 export interface FieldError { field: string; message: string }
@@ -94,6 +112,7 @@ export function validateIntake(sub: IntakeSubmission, catalog: CustomFieldCatalo
   if (!str(c.lastName)) errors.push({ field: 'contact.lastName', message: 'Last name is required.' });
   if (!EMAIL.test(str(c.email))) errors.push({ field: 'contact.email', message: 'A valid email is required.' });
   if (!sub?.agreement?.accepted || !str(sub.agreement.name)) errors.push({ field: 'agreement', message: 'Please accept the agreement and type your name.' });
+  if (sub?.program != null && !Object.prototype.hasOwnProperty.call(PROGRAM_TAGS, sub.program)) errors.push({ field: 'program', message: 'Unknown program.' });
 
   const values: Record<string, unknown> = {};
   const company = sub?.company ?? {};
@@ -268,7 +287,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   }
 
   if (!opts.apply) {
-    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: INTAKE_TAG };
+    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: tagFor(sub) };
   }
 
   const contactId = existing?.id ?? (await createContact(sub.contact, client));
@@ -321,7 +340,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     console.error('intake: opportunity failed', e);
   }
 
-  await addContactTags(contactId, [INTAKE_TAG], client);
+  await addContactTags(contactId, [tagFor(sub)], client);
 
   // Rescore and bring the company's contacts up to date, then report the conversion. Best-effort:
   // the answers are already saved. With `defer` this runs after the response, so the visitor isn't
@@ -355,5 +374,5 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     await finish();
   }
 
-  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: INTAKE_TAG, opportunity, followUp, conversion };
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: tagFor(sub), opportunity, followUp, conversion };
 }

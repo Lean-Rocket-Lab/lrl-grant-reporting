@@ -3,7 +3,7 @@
 // Called server-to-server by leanrocketlab.org (never from a browser), so there is no CORS:
 //     POST /api/forms/intake
 //     header  x-webhook-secret: <INTAKE_WEBHOOK_SECRET, else COMPANY_CHANGED_WEBHOOK_SECRET>
-//     body    { contact, company, agreement, attribution, turnstileToken }
+//     body    { contact, company, agreement, attribution, turnstileToken, program? }
 // `?sync=1` waits for the rescore and conversion report instead of finishing them after the response.
 // `?dryRun=1` validates and reports what would match/write without writing anything.
 //
@@ -70,6 +70,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     company: b.company && typeof b.company === 'object' ? b.company : {},
     agreement: b.agreement,
     attribution: b.attribution && typeof b.attribution === 'object' ? b.attribution : undefined,
+    program: typeof b.program === 'string' ? b.program : undefined,
   };
   const dryRun = req.query.dryRun === '1' || b.dryRun === true;
   const wait = req.query.sync === '1';

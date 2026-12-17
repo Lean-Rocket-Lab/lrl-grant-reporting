@@ -19,7 +19,7 @@ import { addContactTags, setContactBusiness } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
 import { reportSiteConversion } from '../../conversions/site';
 import { ensureIntakeOpportunity } from '../intakeOpportunity';
-import { validateIntake, domainOf, processIntake, INTAKE_TAG, type IntakeSubmission } from '../intake';
+import { validateIntake, domainOf, processIntake, INTAKE_TAG, PROGRAM_TAGS, type IntakeSubmission } from '../intake';
 
 const def = (key: string, dataType: string, options?: string[]) =>
   [`business.${key}`, { id: key, name: key, fieldKey: `business.${key}`, dataType, options: options?.map((l) => ({ key: l.toLowerCase().replace(/[^a-z0-9]+/g, '_'), label: l })) }];
@@ -111,6 +111,23 @@ describe('processIntake', () => {
     expect(addContactTags).toHaveBeenCalledWith('newContact', [INTAKE_TAG], c);
     expect(applyCompanyChange).toHaveBeenCalledWith('newCo', { apply: true, client: c });
     expect(r.conversion).toEqual({ status: 'reported', key: 'form:k' });
+  });
+
+  it('a program application gets its program tag and never the intake tag', async () => {
+    const c = client();
+    const r = await processIntake({ ...good(), program: 'local_hillsdale_2027' }, { apply: true, client: c });
+    expect(r).toMatchObject({ ok: true, tagged: PROGRAM_TAGS.local_hillsdale_2027 });
+    expect(addContactTags).toHaveBeenCalledWith('newContact', ['local_hillsdale_applicant'], c);
+    expect(addContactTags).not.toHaveBeenCalledWith(expect.anything(), [INTAKE_TAG], expect.anything());
+  });
+
+  it('rejects an unknown program and writes nothing', async () => {
+    const c = client();
+    const r = await processIntake({ ...good(), program: 'nope' }, { apply: true, client: c });
+    expect(r.ok).toBe(false);
+    expect(r.errors).toContainEqual({ field: 'program', message: 'Unknown program.' });
+    expect(addContactTags).not.toHaveBeenCalled();
+    expect(createBusinessRecord).not.toHaveBeenCalled();
   });
 
   it('reports the form_submitted key event with the GA ids the website read', async () => {
