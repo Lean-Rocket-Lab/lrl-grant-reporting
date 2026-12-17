@@ -284,7 +284,7 @@ export async function findContactByEmail(email: string, client: GhlClient): Prom
   return c?.id ? { id: c.id, businessId: c.businessId ?? null } : null;
 }
 
-async function createContact(c: IntakeContact, client: GhlClient): Promise<string> {
+async function createContact(c: IntakeContact, client: GhlClient, source: string = INTAKE_FORM_NAME): Promise<string> {
   const data = await client.request<any>({
     method: 'POST', path: '/contacts/', autoLocation: false,
     body: {
@@ -292,7 +292,7 @@ async function createContact(c: IntakeContact, client: GhlClient): Promise<strin
       firstName: str(c.firstName), lastName: str(c.lastName),
       email: str(c.email).toLowerCase(),
       ...(str(c.phone) ? { phone: str(c.phone) } : {}),
-      source: 'Website intake',
+      source,
     },
   });
   const id = data?.contact?.id ?? data?.id;
@@ -370,7 +370,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: tagFor(sub) };
   }
 
-  const contactId = existing?.id ?? (await createContact(sub.contact, client));
+  const contactId = existing?.id ?? (await createContact(sub.contact, client, formNameFor(sub)));
 
   // Where the visitor came from, onto the contact's UTM fields, so GHL reports and workflows see the
   // campaign. Best-effort: attribution must never stop an intake.

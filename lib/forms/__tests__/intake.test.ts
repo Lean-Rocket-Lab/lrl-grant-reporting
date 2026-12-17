@@ -173,6 +173,7 @@ describe('processIntake', () => {
       { client: c },
     );
     expect(ensureIntakeOpportunity).toHaveBeenCalledWith(expect.objectContaining({ source: 'LOCAL Hillsdale application' }), c);
+    expect(c.request).toHaveBeenCalledWith(expect.objectContaining({ method: 'POST', path: '/contacts/', body: expect.objectContaining({ source: 'LOCAL Hillsdale application' }) }));
   });
 
   it("writes the visit's UTMs to the contact's attribution fields", async () => {
