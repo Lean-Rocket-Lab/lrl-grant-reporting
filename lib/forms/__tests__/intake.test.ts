@@ -119,6 +119,10 @@ describe('processIntake', () => {
     expect(r).toMatchObject({ ok: true, tagged: PROGRAM_TAGS.local_hillsdale_2027 });
     expect(addContactTags).toHaveBeenCalledWith('newContact', ['local_hillsdale_applicant'], c);
     expect(addContactTags).not.toHaveBeenCalledWith(expect.anything(), [INTAKE_TAG], expect.anything());
+    expect(ensureIntakeOpportunity).toHaveBeenCalledWith(
+      expect.objectContaining({ pipeline: { pipelineId: 'Ewioq7ycVmNpJ9oCM3JC', stageId: 'd2bb33ec-a3f1-4064-a8e6-f5f7cc18f7f1' } }),
+      c,
+    );
   });
 
   it('rejects an unknown program and writes nothing', async () => {

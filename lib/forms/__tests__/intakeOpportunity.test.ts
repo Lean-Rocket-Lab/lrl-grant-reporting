@@ -49,6 +49,16 @@ describe('ensureIntakeOpportunity', () => {
     expect(createRelation).toHaveBeenCalledWith({ associationId: 'ASSOC', firstRecordId: 'B1', secondRecordId: 'NEWOPP' }, c);
   });
 
+  it("opens a program application in the program's pipeline, ignoring an open intake opportunity", async () => {
+    const c = fakeClient([{ id: 'OLD', pipelineId: INTAKE_PIPELINE_ID, contactId: 'C1' }]);
+    const r = await ensureIntakeOpportunity({ ...input, pipeline: { pipelineId: 'P2', stageId: 'S2' } }, c);
+    expect(r).toMatchObject({ opportunityId: 'NEWOPP', created: true });
+    const search = c.calls.find((x: any) => x.path === '/opportunities/search');
+    expect(search.params.pipeline_id).toBe('P2');
+    const post = c.calls.find((x: any) => x.method === 'POST');
+    expect(post.body).toMatchObject({ pipelineId: 'P2', pipelineStageId: 'S2', contactId: 'C1' });
+  });
+
   it('reuses an open intake opportunity for the same contact instead of opening another', async () => {
     const c = fakeClient([{ id: 'OLD', pipelineId: INTAKE_PIPELINE_ID, contactId: 'C1' }]);
     const r = await ensureIntakeOpportunity(input, c);
