@@ -86,7 +86,7 @@ const SEARCH_PAGE = 500;
  * parameter is pinned at 1 and the cursor does the work. Getting this wrong returns the first
  * page forever, which looks like a small dataset rather than a bug.
  */
-async function searchAllRecords(objectKey: string, client: GhlClient): Promise<any[]> {
+export async function searchAllRecords(objectKey: string, client: GhlClient): Promise<any[]> {
   const out: any[] = [];
   let searchAfter: unknown[] | undefined;
   // Bounded so a cursor that stops advancing cannot spin forever.

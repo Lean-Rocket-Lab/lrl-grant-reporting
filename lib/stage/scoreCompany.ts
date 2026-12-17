@@ -13,6 +13,9 @@
 //
 // Two variants share one prompt: INITIAL (no prior record) and RE-SCORE (a prior assessment is fed
 // back in → the rationale fields describe what changed vs. stayed).
+//
+// Rationales are CLIENT-FACING (Zach, 2026-12-17): shown in the client portal. Voice and layout live in
+// ./clientVoice.ts, shared with the rewrite of older records.
 
 import { classifyJson, hasAnthropic, SCORING_MODEL } from '../ai/anthropic';
 import {
@@ -33,6 +36,7 @@ import {
   type MsrlDimension,
   type MsrlPath,
 } from './msrl';
+import { CLIENT_VOICE_RULES, SERVICE_FORMAT, TECH_FORMAT } from './clientVoice';
 
 /** A prior assessment fed into the re-score variant (from a stage record, or contact *_current fields). */
 export interface PriorAssessment {
@@ -168,8 +172,10 @@ export const SCORE_SYSTEM_PROMPT =
   `You are a business-stage scoring analyst for Lean Rocket Lab, a Michigan-based startup incubator. ` +
   `You assess a client company on standard readiness ladders using its intake data. Score strictly from ` +
   `the evidence provided; when signals conflict, prefer the more conservative reading. You produce integer ` +
-  `scores plus a short written rationale documenting what drove each score, so LRL staff can understand the ` +
-  `reasoning later. Return ONLY the structured JSON object requested — no extra text.`;
+  `scores plus a short written rationale for each score. The rationale is shown to the client in their ` +
+  `client portal and read by their Lean Rocket Lab coach, so write it to the client:\n` +
+  CLIENT_VOICE_RULES +
+  `\nReturn ONLY the structured JSON object requested — no extra text.`;
 
 /** JSON-schema for the requested path's outputs (dimensions drive which fields are required). */
 export function buildScoreSchema(dims: Dimension[]): Record<string, unknown> {
@@ -185,11 +191,7 @@ export function buildScoreSchema(dims: Dimension[]): Record<string, unknown> {
   if (set.has('trl') || set.has('mrl') || set.has('crl')) {
     properties.tech_rationale = {
       type: 'string',
-      description:
-        'Tech-path note. Format exactly:\n"Stage Scoring — Tech Path" (add " (Re-Score)" when a previous ' +
-        'assessment is given), then for each of TRL/MRL/CRL that was scored a line "TRL = <n>" (re-score: ' +
-        '"TRL: <prev> → <n>") followed by 1-3 sentences citing the rubric level NAME and the specific input ' +
-        'evidence (re-score: what advanced/regressed, or a brief "no change" note).',
+      description: 'Tech-path rationale, written to the client. ' + TECH_FORMAT,
     };
     required.push('tech_rationale');
   }
@@ -221,12 +223,8 @@ export function buildScoreSchema(dims: Dimension[]): Record<string, unknown> {
     };
     properties.service_rationale = {
       type: 'string',
-      description:
-        'Service-path note. Format exactly:\n"Stage Scoring — Service Path (MSRL)" (add " (Re-Score)" when a previous ' +
-        'assessment is given), then one line each "Demand = <n>", "Model = <n>", "Operations = <n>" (re-score: ' +
-        '"Demand: <prev> → <n>") each followed by 1-2 sentences citing the rung met and the specific input evidence, ' +
-        'then "Path = <S|G>" and "Lens = <lens>" (note "inferred" when not stated), then any open or unknown place ' +
-        'flags. Do not state a headline MSRL; it is computed.',
+      description: 'Service-path rationale, written to the client. ' + SERVICE_FORMAT +
+        ' Cover any open or unknown place flags in that last sentence.',
     };
     required.push('msrl_demand', 'msrl_model', 'msrl_operations', 'msrl_path', 'msrl_path_inferred', 'msrl_lens',
       'msrl_lens_inferred', 'msrl_flags', 'msrl_next_rung', 'service_rationale');
