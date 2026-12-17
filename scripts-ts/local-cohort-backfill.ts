@@ -34,6 +34,17 @@ export function cohortForCounty(county: unknown): string | null {
   return null;
 }
 
+/** Pure: the contact's LOCAL cohort tags → the cohort option, or null (Zach 12-17: fallback when the
+ *  company's county doesn't settle it). Tags: "local cohort - jackson YYYY" / "local cohort - lenawee hillsdale YYYY". */
+export function cohortForTags(tags: unknown): string | null {
+  const t = (Array.isArray(tags) ? tags : []).map((x) => String(x).toLowerCase()).filter((x) => x.startsWith('local cohort -'));
+  const j = t.some((x) => x.includes('jackson'));
+  const h = t.some((x) => x.includes('hillsdale') || x.includes('lenawee'));
+  if (j && !h) return 'Jackson';
+  if (h && !j) return 'Lenawee & Hillsdale';
+  return null; // none, or both (ambiguous: leave for a human)
+}
+
 (async () => {
   const { ghl } = await import('../lib/ghl/client');
   const { listOpportunities } = await import('../lib/activities/sources/opportunityStage');
@@ -62,7 +73,15 @@ export function cohortForCounty(county: unknown): string | null {
       const rec = await readRecordFields('business', companyId, c).catch((e) => { row.error = String(e?.message ?? e); return null; });
       row.company = rec?.get('name') ?? null;
       row.county = rec?.get('county') ?? null;
-      const cohort = cohortForCounty(row.county);
+      let cohort = cohortForCounty(row.county);
+      row.basis = cohort ? 'county' : undefined;
+      if (rec && !cohort) {
+        let tags = o.contact?.tags;
+        if (!tags && o.contactId) tags = ((await getContact(o.contactId, c).catch(() => null)) as any)?.tags;
+        cohort = cohortForTags(tags);
+        if (cohort) row.basis = 'cohort-tag';
+        else row.tags = (tags ?? []).filter((x: string) => String(x).toLowerCase().startsWith('local cohort'));
+      }
       if (!rec) row.outcome = 'company-read-failed';
       else if (!cohort) row.outcome = row.county ? 'county-not-local' : 'no-county';
       else {
@@ -82,7 +101,7 @@ export function cohortForCounty(county: unknown): string | null {
     }
     tally[row.outcome] = (tally[row.outcome] ?? 0) + 1;
     rows.push(row);
-    console.log(`  ${String(row.outcome).padEnd(16)} ${String(row.cohort ?? '').padEnd(20)} ${String(row.county ?? '').padEnd(28)} ${String(o.name ?? o.id).slice(0, 40)}`);
+    console.log(`  ${String(row.outcome).padEnd(16)} ${String(row.basis ?? '').padEnd(11)} ${String(row.cohort ?? '').padEnd(20)} ${String(row.county ?? '').padEnd(28)} ${String(o.name ?? o.id).slice(0, 40)}`);
   }
 
   const byCohort: Record<string, number> = {};
