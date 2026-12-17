@@ -56,6 +56,27 @@ export interface SiteConversionInput {
    *  the contact's attribution record has none, as for contacts the ops app creates itself. */
   gaClientId?: string;
   gaSessionId?: string;
+  /** What the reporter's own page captured about the visit (the website's intake form). Used where the
+   *  contact's GHL attribution record has nothing, as for contacts the ops app creates itself. */
+  attribution?: SiteAttribution;
+}
+
+export interface SiteAttribution {
+  landingUrl?: string;
+  referrer?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  gclid?: string;
+  fbclid?: string;
+  /** Meta's `_fbc` / `_fbp` cookies, raw. */
+  fbc?: string;
+  fbp?: string;
+  liFatId?: string;
+  /** When the visitor landed from the ad (the fbc click time). */
+  clickedAt?: Date;
+  clientIp?: string;
+  userAgent?: string;
 }
 
 export interface SiteConversionOptions {
@@ -75,7 +96,7 @@ export interface SiteConversionResult {
   reason?: 'no-key' | 'no-contact';
   detail?: string;
   /** What the contact's attribution record offered, for the log line and the operator. */
-  identifiers?: { gaClientId: boolean; gaSessionId: boolean; liFatId: boolean; fbclid: boolean; email: boolean; phone: boolean; utmSource?: string | null; utmCampaign?: string | null; formId?: string | null };
+  identifiers?: { gaClientId: boolean; gaSessionId: boolean; liFatId: boolean; fbclid: boolean; fbp?: boolean; gclid?: boolean; email: boolean; phone: boolean; utmSource?: string | null; utmCampaign?: string | null; formId?: string | null };
   conversions?: {
     ga4?: Ga4Result | { status: 'skipped'; reason: 'already-sent' | 'channel-off' };
     linkedin?: LinkedInResult | { status: 'skipped'; reason: 'already-sent' | 'channel-off' };
@@ -163,16 +184,18 @@ export async function reportSiteConversion(
   const key = siteConversionKey(input);
   if (!key) return { ...base, status: 'skipped', reason: 'no-key' };
   const first: any = contact.firstAttribution ?? {};
-  const url: string | null = attr.url ?? null;
+  const site: SiteAttribution = input.attribution ?? {};
+  const url: string | null = attr.url ?? site.landingUrl ?? null;
   const occurredAt = input.occurredAt ?? new Date();
   const gaClientId = attr.gaClientId || gaClientIdFromLinker(url) || gaClientIdFromLinker(first.url) || str(input.gaClientId) || null;
   const gaSessionId = attr.gaSessionId || gaSessionIdFromLinker(url) || str(input.gaSessionId) || null;
-  const liFatId = liFatIdFromUrl(url);
-  const fbclid = fbclidFromUrl(url) ?? fbclidFromUrl(first.url);
+  const liFatId = liFatIdFromUrl(url) ?? site.liFatId ?? null;
+  const fbclid = fbclidFromUrl(url) ?? fbclidFromUrl(first.url) ?? site.fbclid ?? null;
   const identifiers = {
-    gaClientId: Boolean(gaClientId), gaSessionId: Boolean(gaSessionId), liFatId: Boolean(liFatId), fbclid: Boolean(fbclid),
+    gaClientId: Boolean(gaClientId), gaSessionId: Boolean(gaSessionId), liFatId: Boolean(liFatId), fbclid: Boolean(fbclid || site.fbc),
+    fbp: Boolean(site.fbp), gclid: Boolean(attr.gclid || site.gclid),
     email: Boolean(contact.email), phone: Boolean(contact.phone),
-    utmSource: attr.utmSource ?? null, utmCampaign: attr.campaign ?? null, formId: input.formId ?? null,
+    utmSource: attr.utmSource ?? site.utmSource ?? null, utmCampaign: attr.campaign ?? site.utmCampaign ?? null, formId: input.formId ?? null,
   };
 
   // Shadow mode is a dry run on every channel, plus the log line that IS the shadow count.
@@ -221,8 +244,11 @@ export async function reportSiteConversion(
           lastName: contact.lastName,
           sourceUrl: url,
           fbclid,
-          clientIp: attr.ip ?? attr.ipAddress ?? null,
-          userAgent: attr.userAgent ?? attr.user_agent ?? null,
+          fbc: site.fbc ?? null,
+          fbp: site.fbp ?? null,
+          clickedAt: site.clickedAt ?? null,
+          clientIp: attr.ip ?? attr.ipAddress ?? site.clientIp ?? null,
+          userAgent: attr.userAgent ?? attr.user_agent ?? site.userAgent ?? null,
           customData: { content_name: input.formName ?? input.formId ?? input.type },
         }, { dryRun, fetchImpl }), { dryRun }).then((o) => o.result)
       : Promise.resolve(off),

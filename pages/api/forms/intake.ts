@@ -71,6 +71,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     agreement: b.agreement,
     attribution: b.attribution && typeof b.attribution === 'object' ? b.attribution : undefined,
     program: typeof b.program === 'string' ? b.program : undefined,
+    visitorIp: ip,
   };
   const dryRun = req.query.dryRun === '1' || b.dryRun === true;
   const wait = req.query.sync === '1';

@@ -179,3 +179,17 @@ describe('LinkedIn version fallback', () => {
     expect(f.mock.calls[0][1].headers['LinkedIn-Version']).not.toBe(f.mock.calls[1][1].headers['LinkedIn-Version']);
   });
 });
+
+describe('Meta CAPI user data from the website cookies', () => {
+  it('prefers the _fbc cookie, adds _fbp, and still builds fbc from fbclid when there is no cookie', async () => {
+    const { buildMetaBody } = await import('../meta');
+    const base = { eventName: 'Lead', eventId: 'k', email: 'a@b.co', occurredAt: new Date('2026-12-17T12:00:00Z') };
+    const a = buildMetaBody({ ...base, fbc: 'fb.1.1765000000000.CLICK', fbp: 'fb.1.1765000000000.123456', fbclid: 'OTHER' });
+    const ua = (a.body as any).data[0].user_data;
+    expect(ua.fbc).toBe('fb.1.1765000000000.CLICK');
+    expect(ua.fbp).toBe('fb.1.1765000000000.123456');
+    expect(a.matchKeys).toEqual(expect.arrayContaining(['em', 'fbc', 'fbp']));
+    const b = buildMetaBody({ ...base, fbc: 'junk', fbclid: 'CLICK', clickedAt: new Date(1765000000000) });
+    expect((b.body as any).data[0].user_data.fbc).toBe('fb.1.1765000000000.CLICK');
+  });
+});

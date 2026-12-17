@@ -30,10 +30,10 @@ import { resolveOptionKey, resolveOptionKeys } from '../ghl/coerce';
 import { createBusinessRecord } from '../ghl/businesses';
 import { writeRecordFields } from '../ghl/writeRecord';
 import { readRecordFields } from '../ghl/records';
-import { addContactTags, setContactBusiness } from '../ghl/contacts';
+import { addContactTags, setContactBusiness, setContactCustomFields } from '../ghl/contacts';
 import { logChange } from '../audit/log';
 import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
-import { reportSiteConversion } from '../conversions/site';
+import { reportSiteConversion, type SiteAttribution } from '../conversions/site';
 import { ensureIntakeOpportunity, type IntakeOpportunityResult } from './intakeOpportunity';
 
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
@@ -47,10 +47,13 @@ export const INTAKE_ACTOR = 'intake';
  * opportunity in the program's pipeline instead of the intake pipeline. Explicit on purpose: an
  * unknown program is an error, never a silent general intake.
  */
-export const PROGRAMS: Readonly<Record<string, { tag: string; pipelineId: string; stageId: string }>> = {
+export const PROGRAMS: Readonly<Record<string, { tag: string; pipelineId: string; stageId: string; formName: string }>> = {
   // LOCAL Fellows Bootcamp pipeline, "Hillsdale Applications" stage.
   local_hillsdale_2027: {
     tag: 'local_hillsdale_applicant',
+    // Its own label in GA4 (lrl_form), Meta (content_name), the dedupe key and the opportunity
+    // source: an application is not a general intake (Zach, Dec 17).
+    formName: 'LOCAL Hillsdale application',
     pipelineId: 'Ewioq7ycVmNpJ9oCM3JC',
     stageId: 'd2bb33ec-a3f1-4064-a8e6-f5f7cc18f7f1',
   },
@@ -64,6 +67,50 @@ export function tagFor(sub: Pick<IntakeSubmission, 'program'>): string {
 }
 /** The form label GA4 gets (`lrl_form`) and the conversion's dedupe key uses. */
 export const INTAKE_FORM_NAME = 'Website intake';
+
+/** The submission's form label: the program's own, else the general intake's. */
+export function formNameFor(sub: Pick<IntakeSubmission, 'program'>): string {
+  return (sub.program && PROGRAMS[sub.program]?.formName) || INTAKE_FORM_NAME;
+}
+
+/**
+ * The visitor's ad attribution as the website captured it (src/lib/attribution.ts there): the last
+ * campaign touch's UTMs and click ids, its landing page, the external referrer, and the Meta and
+ * LinkedIn first-party cookies. Contacts this app creates have no GHL attribution record, so this is
+ * the only place the conversion reporters can learn where the visitor came from.
+ */
+export function siteAttributionFrom(a: Record<string, string> | undefined, clientIp?: string): SiteAttribution {
+  const v = (k: string) => (typeof a?.[k] === 'string' && a[k].trim() ? a[k].trim() : undefined);
+  const landed = v('landed_at') ? new Date(v('landed_at')!) : undefined;
+  // Meta takes a click time up to 90 days back; an unreadable or future time is left out.
+  const clickedAt = landed && !Number.isNaN(landed.getTime()) && landed.getTime() <= Date.now() && Date.now() - landed.getTime() < 90 * 86400_000 ? landed : undefined;
+  return {
+    landingUrl: v('landing_page'), referrer: v('referrer'),
+    utmSource: v('utm_source'), utmMedium: v('utm_medium'), utmCampaign: v('utm_campaign'),
+    gclid: v('gclid') ?? v('gbraid') ?? v('wbraid'), fbclid: v('fbclid'), fbc: v('fbc'), fbp: v('fbp'),
+    liFatId: v('li_fat_id'), clickedAt, userAgent: v('user_agent'), clientIp,
+  };
+}
+
+/** GHL contact fields (in the contact's Attribution folder) that the intake's UTMs fill. */
+const CONTACT_ATTRIBUTION_FIELDS: ReadonlyArray<[string, string]> = [
+  ['utm_source', 'contact.utm_source'], ['utm_medium', 'contact.utm_medium'], ['utm_campaign', 'contact.utm_campaign'],
+  ['utm_term', 'contact.utm_term'], ['utm_content', 'contact.utm_content'], ['landing_page', 'contact.landing_page_url'],
+];
+
+/**
+ * Pure: the contact field writes for a submission's attribution. Only values the visitor actually
+ * arrived with; a visit with no campaign never blanks what an earlier campaign wrote.
+ */
+export function contactAttributionFields(a: Record<string, string> | undefined, catalog: CustomFieldCatalog): Array<{ id: string; value: string }> {
+  const out: Array<{ id: string; value: string }> = [];
+  for (const [k, key] of CONTACT_ATTRIBUTION_FIELDS) {
+    const val = typeof a?.[k] === 'string' ? a[k].trim() : '';
+    const def = catalog.byKey[key];
+    if (val && def) out.push({ id: def.id, value: val.slice(0, 500) });
+  }
+  return out;
+}
 
 /**
  * Company fields an intake may write: the company basics plus everything in GHL's "Intake" folder,
@@ -120,6 +167,8 @@ export interface IntakeSubmission {
   attribution?: Record<string, string>;
   /** A program application (PROGRAM_TAGS key): tagged with the program's tag instead of INTAKE_TAG. */
   program?: string;
+  /** The visitor's IP, as the website saw it. Meta matching only; never stored. */
+  visitorIp?: string;
 }
 
 export interface FieldError { field: string; message: string }
@@ -322,6 +371,15 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   }
 
   const contactId = existing?.id ?? (await createContact(sub.contact, client));
+
+  // Where the visitor came from, onto the contact's UTM fields, so GHL reports and workflows see the
+  // campaign. Best-effort: attribution must never stop an intake.
+  try {
+    const attributionFields = contactAttributionFields(sub.attribution, await getCatalog('contact', { client }));
+    if (attributionFields.length) await setContactCustomFields(contactId, attributionFields, client);
+  } catch (e) {
+    console.error('intake: attribution fields failed', e);
+  }
   const today = new Date().toISOString().slice(0, 10);
 
   let written: string[] = [];
@@ -364,7 +422,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     const contactName = `${str(sub.contact.firstName)} ${str(sub.contact.lastName)}`;
     opportunity = await ensureIntakeOpportunity(
       {
-        contactId, companyId, contactName, companyName: str(values.name), source: INTAKE_FORM_NAME,
+        contactId, companyId, contactName, companyName: str(values.name), source: formNameFor(sub),
         ...(sub.program ? { pipeline: { pipelineId: PROGRAMS[sub.program].pipelineId, stageId: PROGRAMS[sub.program].stageId } } : {}),
       },
       client,
@@ -393,7 +451,11 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     try {
       const gaId = (k: string) => (typeof sub.attribution?.[k] === 'string' ? sub.attribution[k] : undefined);
       const r = await reportSiteConversion(
-        { type: 'form_submitted', contactId, formName: INTAKE_FORM_NAME, gaClientId: gaId('ga_client_id'), gaSessionId: gaId('ga_session_id') },
+        {
+          type: 'form_submitted', contactId, formName: formNameFor(sub),
+          gaClientId: gaId('ga_client_id'), gaSessionId: gaId('ga_session_id'),
+          attribution: siteAttributionFrom(sub.attribution, sub.visitorIp),
+        },
         { client },
       );
       conversion = { status: r.status, key: r.key };

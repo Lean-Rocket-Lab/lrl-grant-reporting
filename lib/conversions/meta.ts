@@ -37,6 +37,10 @@ export interface MetaConversion {
   sourceUrl?: string | null;
   /** Raw `fbclid` from the landing URL; becomes `fbc`. */
   fbclid?: string | null;
+  /** Meta's own `_fbc` cookie, raw (`fb.1.<ms>.<fbclid>`). Preferred over one built from `fbclid`. */
+  fbc?: string | null;
+  /** Meta's `_fbp` browser cookie, raw. */
+  fbp?: string | null;
   /** Landing time, for the `fbc` timestamp. Defaults to occurredAt. */
   clickedAt?: Date | null;
   clientIp?: string | null;
@@ -94,7 +98,9 @@ export function buildMetaBody(c: MetaConversion): { body: Record<string, unknown
   if (ph) { user.ph = [ph]; matchKeys.push('ph'); }
   if (c.firstName) { user.fn = [sha(c.firstName.trim().toLowerCase())]; matchKeys.push('fn'); }
   if (c.lastName) { user.ln = [sha(c.lastName.trim().toLowerCase())]; matchKeys.push('ln'); }
-  if (c.fbclid) { user.fbc = buildFbc(c.fbclid, c.clickedAt ?? when); matchKeys.push('fbc'); }
+  if (c.fbc && /^fb\.\d\.\d+\..+/.test(c.fbc)) { user.fbc = c.fbc; matchKeys.push('fbc'); }
+  else if (c.fbclid) { user.fbc = buildFbc(c.fbclid, c.clickedAt ?? when); matchKeys.push('fbc'); }
+  if (c.fbp && /^fb\.\d\.\d+\.\d+/.test(c.fbp)) { user.fbp = c.fbp; matchKeys.push('fbp'); }
   if (c.clientIp) { user.client_ip_address = c.clientIp; matchKeys.push('ip'); }
   if (c.userAgent) { user.client_user_agent = c.userAgent; matchKeys.push('ua'); }
 

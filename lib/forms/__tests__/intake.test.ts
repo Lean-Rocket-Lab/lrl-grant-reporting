@@ -4,7 +4,7 @@ vi.mock('../../ghl/catalogCache', () => ({ getCatalog: vi.fn() }));
 vi.mock('../../ghl/businesses', () => ({ createBusinessRecord: vi.fn() }));
 vi.mock('../../ghl/writeRecord', () => ({ writeRecordFields: vi.fn() }));
 vi.mock('../../ghl/records', () => ({ readRecordFields: vi.fn() }));
-vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn() }));
+vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn(), setContactCustomFields: vi.fn() }));
 vi.mock('../../audit/log', () => ({ logChange: vi.fn(async () => {}) }));
 vi.mock('../../sync/companyChanged', () => ({ applyCompanyChange: vi.fn(async () => ({ companyId: 'x', stageScore: { ran: true }, down: { contacts: 1 } })) }));
 vi.mock('../../ghl/client', () => ({ ghl: vi.fn() }));
@@ -15,11 +15,11 @@ import { getCatalog } from '../../ghl/catalogCache';
 import { createBusinessRecord } from '../../ghl/businesses';
 import { writeRecordFields } from '../../ghl/writeRecord';
 import { readRecordFields } from '../../ghl/records';
-import { addContactTags, setContactBusiness } from '../../ghl/contacts';
+import { addContactTags, setContactBusiness, setContactCustomFields } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
 import { reportSiteConversion } from '../../conversions/site';
 import { ensureIntakeOpportunity } from '../intakeOpportunity';
-import { validateIntake, domainOf, processIntake, fteFromHeadcount, INTAKE_TAG, PROGRAM_TAGS, type IntakeSubmission } from '../intake';
+import { validateIntake, domainOf, processIntake, fteFromHeadcount, formNameFor, siteAttributionFrom, contactAttributionFields, INTAKE_TAG, PROGRAM_TAGS, type IntakeSubmission } from '../intake';
 
 const def = (key: string, dataType: string, options?: string[]) =>
   [`business.${key}`, { id: key, name: key, fieldKey: `business.${key}`, dataType, options: options?.map((l) => ({ key: l.toLowerCase().replace(/[^a-z0-9]+/g, '_'), label: l })) }];
@@ -118,6 +118,7 @@ describe('processIntake', () => {
     vi.mocked(readRecordFields).mockReset().mockResolvedValue({ get: (k: string) => (k === 'annual_revenue' ? 10 : undefined) } as any);
     vi.mocked(addContactTags).mockReset();
     vi.mocked(setContactBusiness).mockReset();
+    vi.mocked(setContactCustomFields).mockReset();
     vi.mocked(applyCompanyChange).mockClear();
     vi.mocked(reportSiteConversion).mockClear();
   });
@@ -159,9 +160,26 @@ describe('processIntake', () => {
     const c = client();
     await processIntake(good({ attribution: { ga_client_id: '123.456', ga_session_id: '789', utm_source: 'x' } }), { apply: true, client: c });
     expect(reportSiteConversion).toHaveBeenCalledWith(
-      { type: 'form_submitted', contactId: 'newContact', formName: 'Website intake', gaClientId: '123.456', gaSessionId: '789' },
+      expect.objectContaining({ type: 'form_submitted', contactId: 'newContact', formName: 'Website intake', gaClientId: '123.456', gaSessionId: '789', attribution: expect.objectContaining({ utmSource: 'x' }) }),
       { client: c },
     );
+  });
+
+  it('a Hillsdale application reports under its own form name, with its click ids', async () => {
+    const c = client();
+    await processIntake({ ...good({ attribution: { fbclid: 'AbC', li_fat_id: 'li1', fbp: 'fb.1.1700000000000.123' } }), program: 'local_hillsdale_2027', visitorIp: '1.2.3.4' }, { apply: true, client: c });
+    expect(reportSiteConversion).toHaveBeenCalledWith(
+      expect.objectContaining({ formName: 'LOCAL Hillsdale application', attribution: expect.objectContaining({ fbclid: 'AbC', liFatId: 'li1', fbp: 'fb.1.1700000000000.123', clientIp: '1.2.3.4' }) }),
+      { client: c },
+    );
+    expect(ensureIntakeOpportunity).toHaveBeenCalledWith(expect.objectContaining({ source: 'LOCAL Hillsdale application' }), c);
+  });
+
+  it("writes the visit's UTMs to the contact's attribution fields", async () => {
+    vi.mocked(getCatalog).mockImplementation(async (k: string) => (k === 'contact' ? { fields: [], folders: [], byId: {}, byKey: { 'contact.utm_source': { id: 'F_SRC' }, 'contact.landing_page_url': { id: 'F_LP' } } } : CATALOG) as any);
+    const c = client();
+    await processIntake(good({ attribution: { utm_source: 'linkedin', landing_page: 'https://leanrocketlab.org/local?utm_source=linkedin' } }), { apply: true, client: c });
+    expect(setContactCustomFields).toHaveBeenCalledWith('newContact', [{ id: 'F_SRC', value: 'linkedin' }, { id: 'F_LP', value: 'https://leanrocketlab.org/local?utm_source=linkedin' }], c);
   });
 
   it('with defer, answers first, then rescores, tags and reports the conversion afterwards', async () => {
@@ -261,5 +279,24 @@ describe('processIntake', () => {
     expect(r.ok).toBe(true);
     expect(r.opportunity).toEqual({ error: 'boom' });
     expect(addContactTags).toHaveBeenCalled();
+  });
+});
+
+describe('attribution helpers', () => {
+  it('names each form', () => {
+    expect(formNameFor({})).toBe('Website intake');
+    expect(formNameFor({ program: 'local_hillsdale_2027' })).toBe('LOCAL Hillsdale application');
+  });
+  it('reads the website attribution, dropping a click time that is unreadable or too old', () => {
+    const now = new Date(Date.now() - 3600_000).toISOString();
+    expect(siteAttributionFrom({ utm_source: 's', gbraid: 'g', landed_at: now, user_agent: 'UA' }, '9.9.9.9')).toMatchObject({ utmSource: 's', gclid: 'g', clickedAt: new Date(now), userAgent: 'UA', clientIp: '9.9.9.9' });
+    expect(siteAttributionFrom({ landed_at: '2020-01-01T00:00:00Z' }).clickedAt).toBeUndefined();
+    expect(siteAttributionFrom({ landed_at: 'nope' }).clickedAt).toBeUndefined();
+    expect(siteAttributionFrom(undefined)).toMatchObject({ utmSource: undefined });
+  });
+  it('writes only UTMs the visit carried, never blanks', () => {
+    const cat: any = { byKey: { 'contact.utm_source': { id: 'A' }, 'contact.utm_medium': { id: 'B' } } };
+    expect(contactAttributionFields({ utm_source: 'x', utm_medium: ' ' }, cat)).toEqual([{ id: 'A', value: 'x' }]);
+    expect(contactAttributionFields(undefined, cat)).toEqual([]);
   });
 });
