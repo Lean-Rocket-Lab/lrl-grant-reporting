@@ -4,7 +4,7 @@ vi.mock('../../ghl/catalogCache', () => ({ getCatalog: vi.fn() }));
 vi.mock('../../ghl/businesses', () => ({ createBusinessRecord: vi.fn() }));
 vi.mock('../../ghl/writeRecord', () => ({ writeRecordFields: vi.fn() }));
 vi.mock('../../ghl/records', () => ({ readRecordFields: vi.fn() }));
-vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn(), setContactCustomFields: vi.fn() }));
+vi.mock('../../ghl/contacts', () => ({ addContactTags: vi.fn(), setContactBusiness: vi.fn(), setContactCustomFields: vi.fn(), setContactScalars: vi.fn(async () => {}) }));
 vi.mock('../../audit/log', () => ({ logChange: vi.fn(async () => {}) }));
 vi.mock('../../sync/companyChanged', () => ({ applyCompanyChange: vi.fn(async () => ({ companyId: 'x', stageScore: { ran: true }, down: { contacts: 1 } })) }));
 vi.mock('../../ghl/client', () => ({ ghl: vi.fn() }));
@@ -15,7 +15,7 @@ import { getCatalog } from '../../ghl/catalogCache';
 import { createBusinessRecord } from '../../ghl/businesses';
 import { writeRecordFields } from '../../ghl/writeRecord';
 import { readRecordFields } from '../../ghl/records';
-import { addContactTags, setContactBusiness, setContactCustomFields } from '../../ghl/contacts';
+import { addContactTags, setContactBusiness, setContactCustomFields, setContactScalars } from '../../ghl/contacts';
 import { applyCompanyChange } from '../../sync/companyChanged';
 import { reportSiteConversion } from '../../conversions/site';
 import { ensureIntakeOpportunity } from '../intakeOpportunity';
@@ -119,6 +119,7 @@ describe('processIntake', () => {
     vi.mocked(addContactTags).mockReset();
     vi.mocked(setContactBusiness).mockReset();
     vi.mocked(setContactCustomFields).mockReset();
+    vi.mocked(setContactScalars).mockClear();
     vi.mocked(applyCompanyChange).mockClear();
     vi.mocked(reportSiteConversion).mockClear();
   });
@@ -155,6 +156,52 @@ describe('processIntake', () => {
     expect(writeRecordFields).toHaveBeenCalled();
     expect(setContactBusiness).not.toHaveBeenCalled();
     expect(addContactTags).toHaveBeenCalledWith('oldContact', [INTAKE_TAG], c);
+  });
+
+  it('a reused contact with no name or email (one a phone call made) gets them from the form', async () => {
+    const { GhlApiError } = await import('../../ghl/errors');
+    const c = {
+      locationId: 'loc1',
+      request: vi.fn(async ({ path, method }: any) => {
+        if (path === '/contacts/search/duplicate') return { contact: null };
+        if (path === '/objects/business/records/search') return { records: [] };
+        if (path === '/contacts/' && method === 'POST') {
+          throw new GhlApiError({ status: 400, method: 'POST', path: '/contacts/', attempts: 1, body: { statusCode: 400, message: 'This location does not allow duplicated contacts.', meta: { contactName: '', contactId: 'stub', matchingField: 'phone' } } });
+        }
+        if (path === '/contacts/stub') return { contact: { id: 'stub', phone: '+15175550100' } };
+        throw new Error(`unexpected ${method ?? 'GET'} ${path}`);
+      }),
+    } as any;
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ ok: true, contactId: 'stub', companyMatchedBy: 'created' });
+    expect(setContactScalars).toHaveBeenCalledWith('stub', { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.org' }, c);
+    expect(setContactBusiness).toHaveBeenCalledWith('stub', 'newCo', c);
+    expect(addContactTags).toHaveBeenCalledWith('stub', [INTAKE_TAG], c);
+  });
+
+  it('a phone match on someone else (own email, other name) creates this person without the phone', async () => {
+    const { GhlApiError } = await import('../../ghl/errors');
+    const posts: any[] = [];
+    const c = {
+      locationId: 'loc1',
+      request: vi.fn(async ({ path, method, body }: any) => {
+        if (path === '/contacts/search/duplicate') return { contact: null };
+        if (path === '/objects/business/records/search') return { records: [] };
+        if (path === '/contacts/' && method === 'POST') {
+          posts.push(body);
+          if (body.phone) throw new GhlApiError({ status: 400, method: 'POST', path: '/contacts/', attempts: 1, body: { statusCode: 400, message: 'This location does not allow duplicated contacts.', meta: { contactName: 'Bob Smith', contactId: 'bob', matchingField: 'phone' } } });
+          return { contact: { id: 'ada' } };
+        }
+        if (path === '/contacts/bob') return { contact: { id: 'bob', firstName: 'Bob', lastName: 'Smith', email: 'bob@example.org', businessId: 'bobCo' } };
+        throw new Error(`unexpected ${method ?? 'GET'} ${path}`);
+      }),
+    } as any;
+    const r = await processIntake(good({ contact: { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.org', phone: '5175550100' } }), { apply: true, client: c });
+    expect(r).toMatchObject({ ok: true, contactId: 'ada' });
+    expect(r.companyId).not.toBe('bobCo');
+    expect(posts).toHaveLength(2);
+    expect(posts[1].phone).toBeUndefined();
+    expect(setContactScalars).not.toHaveBeenCalled();
   });
 
   it('any other contact-create failure still fails the intake', async () => {

@@ -31,7 +31,7 @@ import { resolveOptionKey, resolveOptionKeys } from '../ghl/coerce';
 import { createBusinessRecord } from '../ghl/businesses';
 import { writeRecordFields } from '../ghl/writeRecord';
 import { readRecordFields } from '../ghl/records';
-import { addContactTags, setContactBusiness, setContactCustomFields } from '../ghl/contacts';
+import { addContactTags, setContactBusiness, setContactCustomFields, setContactScalars } from '../ghl/contacts';
 import { logChange } from '../audit/log';
 import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
 import { reportSiteConversion, type SiteAttribution } from '../conversions/site';
@@ -309,16 +309,48 @@ export function duplicateContactId(e: unknown): string | null {
   return typeof meta?.contactId === 'string' && meta.contactId ? meta.contactId : null;
 }
 
-/** A contact's id and primary company, or null when GHL has no such contact. */
-async function getContactSummary(id: string, client: GhlClient): Promise<{ id: string; businessId?: string | null } | null> {
+interface ContactSummary { id: string; businessId?: string | null; firstName: string; lastName: string; email: string }
+
+/** A contact's id, primary company, name and email, or null when GHL has no such contact. */
+async function getContactSummary(id: string, client: GhlClient): Promise<ContactSummary | null> {
   const data = await client.request<any>({ path: `/contacts/${id}`, autoLocation: false });
   const c = data?.contact;
-  return c?.id ? { id: c.id, businessId: c.businessId ?? null } : null;
+  return c?.id
+    ? { id: c.id, businessId: c.businessId ?? null, firstName: str(c.firstName), lastName: str(c.lastName), email: str(c.email).toLowerCase() }
+    : null;
+}
+
+const norm = (s: unknown) => str(s).toLowerCase().replace(/[^a-z]/g, '');
+
+/**
+ * Whether the contact GHL matched (on phone) is the person filling in the form. A contact with no
+ * email yet (say one a phone call made) or with the same name is; a contact that has its own email
+ * and another name is someone else who shares the phone (a spouse, a business line).
+ */
+export function isSamePerson(found: ContactSummary, c: IntakeContact): boolean {
+  if (!found.email) return true;
+  if (found.email === str(c.email).toLowerCase()) return true;
+  const a = norm(found.firstName) + norm(found.lastName);
+  return !!a && a === norm(c.firstName) + norm(c.lastName);
+}
+
+/**
+ * The name and email the reused contact is missing, from the form. Nothing GHL already has is
+ * overwritten. Without an email the intake workflow can't send the confirmation, and without a name
+ * the team email and the opportunity show a blank contact.
+ */
+export function missingContactScalars(found: ContactSummary, c: IntakeContact): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!found.firstName && str(c.firstName)) out.firstName = str(c.firstName);
+  if (!found.lastName && str(c.lastName)) out.lastName = str(c.lastName);
+  if (!found.email && str(c.email)) out.email = str(c.email).toLowerCase();
+  return out;
 }
 
 /**
  * Create the contact, or, when GHL says this person is already a contact (matched on phone or
- * another email), use that contact. Returns the id and, for an existing contact, its company.
+ * another email), use that contact and fill in the name and email it's missing. When the match is
+ * plainly someone else sharing the phone, create this person without the phone instead.
  */
 export async function createOrReuseContact(
   c: IntakeContact, client: GhlClient, source: string = INTAKE_FORM_NAME,
@@ -329,6 +361,16 @@ export async function createOrReuseContact(
     const dupId = duplicateContactId(e);
     if (!dupId) throw e;
     const found = await getContactSummary(dupId, client).catch(() => null);
+    if (found && !isSamePerson(found, c)) {
+      console.warn(`intake: phone matches contact ${dupId}, another person; creating without the phone`);
+      return { id: await createContact({ ...c, phone: '' }, client, source), reused: false };
+    }
+    if (found) {
+      const fill = missingContactScalars(found, c);
+      if (Object.keys(fill).length) {
+        await setContactScalars(dupId, fill, client).catch((err) => console.error('intake: filling reused contact failed', err));
+      }
+    }
     return { id: dupId, businessId: found?.businessId ?? null, reused: true };
   }
 }
