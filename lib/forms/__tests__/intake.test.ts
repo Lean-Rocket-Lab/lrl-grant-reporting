@@ -135,6 +135,41 @@ describe('processIntake', () => {
     expect(r.conversion).toEqual({ status: 'reported', key: 'form:k' });
   });
 
+  it('a person GHL already has under their phone is reused, with their company, instead of failing', async () => {
+    const { GhlApiError } = await import('../../ghl/errors');
+    const c = {
+      locationId: 'loc1',
+      request: vi.fn(async ({ path, method }: any) => {
+        if (path === '/contacts/search/duplicate') return { contact: null };
+        if (path === '/objects/business/records/search') return { records: [] };
+        if (path === '/contacts/' && method === 'POST') {
+          throw new GhlApiError({ status: 400, method: 'POST', path: '/contacts/', attempts: 1, body: { statusCode: 400, message: 'This location does not allow duplicated contacts.', meta: { contactName: 'Ada L', contactId: 'oldContact', matchingField: 'phone' } } });
+        }
+        if (path === '/contacts/oldContact') return { contact: { id: 'oldContact', businessId: 'oldCo' } };
+        throw new Error(`unexpected ${method ?? 'GET'} ${path}`);
+      }),
+    } as any;
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ ok: true, contactId: 'oldContact', companyId: 'oldCo', companyMatchedBy: 'contact', tagged: INTAKE_TAG });
+    expect(createBusinessRecord).not.toHaveBeenCalled();
+    expect(writeRecordFields).toHaveBeenCalled();
+    expect(setContactBusiness).not.toHaveBeenCalled();
+    expect(addContactTags).toHaveBeenCalledWith('oldContact', [INTAKE_TAG], c);
+  });
+
+  it('any other contact-create failure still fails the intake', async () => {
+    const c = {
+      locationId: 'loc1',
+      request: vi.fn(async ({ path, method }: any) => {
+        if (path === '/contacts/search/duplicate') return { contact: null };
+        if (path === '/objects/business/records/search') return { records: [] };
+        if (path === '/contacts/' && method === 'POST') throw new Error('GHL down');
+        throw new Error(`unexpected ${method ?? 'GET'} ${path}`);
+      }),
+    } as any;
+    await expect(processIntake(good(), { apply: true, client: c })).rejects.toThrow('GHL down');
+  });
+
   it('a program application gets its program tag and never the intake tag', async () => {
     const c = client();
     const r = await processIntake({ ...good(), program: 'local_hillsdale_2027' }, { apply: true, client: c });

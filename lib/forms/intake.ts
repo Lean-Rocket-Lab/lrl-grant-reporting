@@ -24,6 +24,7 @@
 
 import type { GhlClient } from '../ghl/client';
 import { ghl } from '../ghl/client';
+import { GhlApiError } from '../ghl/errors';
 import type { CustomFieldCatalog, CustomFieldDef } from '../ghl/types';
 import { getCatalog } from '../ghl/catalogCache';
 import { resolveOptionKey, resolveOptionKeys } from '../ghl/coerce';
@@ -296,6 +297,42 @@ export async function findContactByEmail(email: string, client: GhlClient): Prom
   return c?.id ? { id: c.id, businessId: c.businessId ?? null } : null;
 }
 
+/**
+ * The contact GHL names when it refuses to create a duplicate. The location doesn't allow duplicate
+ * contacts and matches on phone as well as email, so a person whose phone (or another of their
+ * emails) is already in GHL isn't found by findContactByEmail, and creating them fails with
+ * 400 "This location does not allow duplicated contacts", meta.contactId = the existing contact.
+ */
+export function duplicateContactId(e: unknown): string | null {
+  if (!(e instanceof GhlApiError) || e.status !== 400) return null;
+  const meta = (e.body as { meta?: { contactId?: unknown } } | null)?.meta;
+  return typeof meta?.contactId === 'string' && meta.contactId ? meta.contactId : null;
+}
+
+/** A contact's id and primary company, or null when GHL has no such contact. */
+async function getContactSummary(id: string, client: GhlClient): Promise<{ id: string; businessId?: string | null } | null> {
+  const data = await client.request<any>({ path: `/contacts/${id}`, autoLocation: false });
+  const c = data?.contact;
+  return c?.id ? { id: c.id, businessId: c.businessId ?? null } : null;
+}
+
+/**
+ * Create the contact, or, when GHL says this person is already a contact (matched on phone or
+ * another email), use that contact. Returns the id and, for an existing contact, its company.
+ */
+export async function createOrReuseContact(
+  c: IntakeContact, client: GhlClient, source: string = INTAKE_FORM_NAME,
+): Promise<{ id: string; businessId?: string | null; reused: boolean }> {
+  try {
+    return { id: await createContact(c, client, source), reused: false };
+  } catch (e) {
+    const dupId = duplicateContactId(e);
+    if (!dupId) throw e;
+    const found = await getContactSummary(dupId, client).catch(() => null);
+    return { id: dupId, businessId: found?.businessId ?? null, reused: true };
+  }
+}
+
 async function createContact(c: IntakeContact, client: GhlClient, source: string = INTAKE_FORM_NAME): Promise<string> {
   const data = await client.request<any>({
     method: 'POST', path: '/contacts/', autoLocation: false,
@@ -382,7 +419,20 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: tagFor(sub) };
   }
 
-  const contactId = existing?.id ?? (await createContact(sub.contact, client, formNameFor(sub)));
+  // A person already in GHL under their phone or another email isn't found above; GHL then refuses
+  // to create them again and names the existing contact, which this uses (and its company, if any).
+  let contactBusinessId: string | null | undefined = existing?.businessId;
+  let contactId: string;
+  if (existing) {
+    contactId = existing.id;
+  } else {
+    const made = await createOrReuseContact(sub.contact, client, formNameFor(sub));
+    contactId = made.id;
+    if (made.reused) {
+      contactBusinessId = made.businessId ?? null;
+      if (made.businessId) { companyId = made.businessId; companyMatchedBy = 'contact'; }
+    }
+  }
 
   // Where the visitor came from, onto the contact's UTM fields, so GHL reports and workflows see the
   // campaign. Best-effort: attribution must never stop an intake.
@@ -425,7 +475,7 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     applied: true,
   }).catch((e) => console.error('intake: change log write failed', e));
 
-  if (existing?.businessId !== companyId) await setContactBusiness(contactId, companyId, client);
+  if (contactBusinessId !== companyId) await setContactBusiness(contactId, companyId, client);
 
   // Before the tag, so the workflow the tag starts already finds the opportunity. Best-effort: a
   // failure here is reported but must not stop the tag (and with it the confirmation emails).
