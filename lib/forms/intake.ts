@@ -5,7 +5,8 @@
 //   1. validate every answer against the live company field catalog (an option that doesn't match
 //      is an error the page can show, never a silent drop)
 //   2. find the contact BY EMAIL ONLY, or create it — name/phone/address go on the contact, nothing else
-//   3. find the company: the contact's own company, else one with the same website domain, else create
+//   3. find the company: the contact's own company if its name or website is a close match, else any
+//      company that is (lib/forms/companyMatch.ts), else create one
 //   4. write the answers to the COMPANY and record them in the change log
 //   5. link the contact to the company
 //   6. open the intake opportunity, linked to the contact AND the company (lib/forms/intakeOpportunity.ts);
@@ -16,8 +17,8 @@
 //      instead, see PROGRAM_TAGS)
 //
 // Why email only: a phone match once attached one client's business details to a stranger's
-// contact. Why not company NAME: a typo or a common name would attach a client to the wrong
-// business; a duplicate is cheaper to merge than a wrong match is to notice.
+// contact. Company NAME matching is allowed but strict (Zach, 2026-12-18): equal once LLC/Inc and
+// punctuation are dropped, or a single typo on a long name. A wrong match costs more than a duplicate.
 //
 // GHL forms can't do this: a GHL form with company fields creates a NEW company every time an
 // existing contact submits it (tested 2026-10-13, docs/sprints/domain-switch-forms.md).
@@ -36,6 +37,7 @@ import { logChange } from '../audit/log';
 import { applyCompanyChange, type CompanyChangedResult } from '../sync/companyChanged';
 import { reportSiteConversion, type SiteAttribution } from '../conversions/site';
 import { ensureIntakeOpportunity, type IntakeOpportunityResult } from './intakeOpportunity';
+import { closeMatch, type CloseMatch } from './companyMatch';
 
 /** Tag the intake-meeting workflow triggers on. Override with INTAKE_TAG without a deploy-time code change. */
 export const INTAKE_TAG = process.env.INTAKE_TAG || 'intake_submitted';
@@ -273,20 +275,7 @@ export function validateCompanyAnswers(
   return { values, errors };
 }
 
-/** `https://www.Example.com/about` → `example.com`. Null for empty or unparseable input. */
-export function domainOf(website: unknown): string | null {
-  const s = str(website).toLowerCase();
-  if (!s) return null;
-  try {
-    const host = new URL(/^https?:\/\//.test(s) ? s : `https://${s}`).hostname.replace(/^www\./, '');
-    return host.includes('.') ? host : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Free-mail domains never identify a company. */
-const SHARED_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'aol.com', 'live.com', 'msn.com', 'comcast.net', 'facebook.com', 'instagram.com', 'linktr.ee', 'etsy.com']);
+export { domainOf } from './companyMatch';
 
 // ── GHL lookups ───────────────────────────────────────────────────────────────────────────────────
 
@@ -391,8 +380,15 @@ async function createContact(c: IntakeContact, client: GhlClient, source: string
   return id;
 }
 
-/** A company whose website or domain matches, scanning the company list (≈3 paged searches). */
-export async function findCompanyByDomain(domain: string, client: GhlClient): Promise<string | null> {
+/**
+ * The existing company that closely matches the intake's name or website (see companyMatch.ts),
+ * scanning the company list (≈3 paged searches). A website match beats a name match; among equals
+ * the first found wins.
+ */
+export async function findCloseCompany(
+  form: { name?: unknown; website?: unknown }, client: GhlClient,
+): Promise<{ id: string; by: Exclude<CloseMatch, null> } | null> {
+  let byName: string | null = null;
   let searchAfter: unknown[] | undefined;
   for (let i = 0; i < 20; i++) {
     const data = await client.request<any>({
@@ -401,14 +397,36 @@ export async function findCompanyByDomain(domain: string, client: GhlClient): Pr
     });
     const batch: any[] = data?.records ?? [];
     for (const r of batch) {
-      const p = r?.properties ?? {};
-      if (domainOf(p.website) === domain || domainOf(p.domainname) === domain) return r.id;
+      const m = closeMatch(form, r?.properties ?? {});
+      if (m === 'website') return { id: r.id, by: 'website' };
+      if (m === 'name' && !byName) byName = r.id;
     }
     const next = batch[batch.length - 1]?.searchAfter;
     if (batch.length < 500 || !next) break;
     searchAfter = next;
   }
-  return null;
+  return byName ? { id: byName, by: 'name' } : null;
+}
+
+/**
+ * Which company the intake goes on. The contact's own company when it closely matches the form's
+ * name or website; otherwise any company that does; otherwise none (a new one is made). So a client
+ * who comes back with a slightly changed name or site updates their company, and one who now names
+ * a different business gets a new company instead of overwriting the old one.
+ */
+export async function resolveIntakeCompany(
+  linkedId: string | null | undefined, form: { name?: unknown; website?: unknown }, client: GhlClient,
+): Promise<{ id: string | null; matchedBy?: 'contact' | 'website' | 'name'; linkedMismatch?: string }> {
+  if (linkedId) {
+    const rf = await readRecordFields('business', linkedId, client).catch(() => null);
+    if (!rf) return { id: linkedId, matchedBy: 'contact' }; // can't read it: keep the old behaviour
+    if (closeMatch(form, { name: rf.get('name'), website: rf.get('website'), domainname: rf.get('domainname') })) {
+      return { id: linkedId, matchedBy: 'contact' };
+    }
+  }
+  const found = await findCloseCompany(form, client);
+  if (found && found.id !== linkedId) return { id: found.id, matchedBy: found.by, ...(linkedId ? { linkedMismatch: linkedId } : {}) };
+  return { id: null, ...(linkedId ? { linkedMismatch: linkedId } : {}) };
 }
 
 // ── The whole submission ──────────────────────────────────────────────────────────────────────────
@@ -419,7 +437,9 @@ export interface IntakeResult {
   contactId?: string;
   contactCreated?: boolean;
   companyId?: string;
-  companyMatchedBy?: 'contact' | 'domain' | 'created';
+  companyMatchedBy?: 'contact' | 'website' | 'name' | 'created';
+  /** The contact's previous company, when the intake named a different business and got its own company. */
+  previousCompanyId?: string;
   written?: string[];
   skipped?: Array<{ key: string; reason: string }>;
   tagged?: string;
@@ -446,19 +466,9 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   const email = str(sub.contact.email).toLowerCase();
   const existing = await findContactByEmail(email, client);
 
-  // Company: the contact's own, else by website domain, else new.
-  let companyId: string | null = existing?.businessId ?? null;
-  let companyMatchedBy: IntakeResult['companyMatchedBy'] = companyId ? 'contact' : undefined;
-  if (!companyId) {
-    const domain = domainOf(values.website);
-    if (domain && !SHARED_DOMAINS.has(domain)) {
-      companyId = await findCompanyByDomain(domain, client);
-      if (companyId) companyMatchedBy = 'domain';
-    }
-  }
-
   if (!opts.apply) {
-    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: companyId ?? undefined, companyMatchedBy: companyMatchedBy ?? 'created', written: Object.keys(values), tagged: tagFor(sub) };
+    const co = await resolveIntakeCompany(existing?.businessId, values, client);
+    return { ok: true, contactId: existing?.id, contactCreated: !existing, companyId: co.id ?? undefined, companyMatchedBy: co.matchedBy ?? 'created', previousCompanyId: co.linkedMismatch, written: Object.keys(values), tagged: tagFor(sub) };
   }
 
   // A person already in GHL under their phone or another email isn't found above; GHL then refuses
@@ -470,11 +480,14 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
   } else {
     const made = await createOrReuseContact(sub.contact, client, formNameFor(sub));
     contactId = made.id;
-    if (made.reused) {
-      contactBusinessId = made.businessId ?? null;
-      if (made.businessId) { companyId = made.businessId; companyMatchedBy = 'contact'; }
-    }
+    if (made.reused) contactBusinessId = made.businessId ?? null;
   }
+
+  // Company: the contact's own if it's a close match, else any close match, else new.
+  const co = await resolveIntakeCompany(contactBusinessId, values, client);
+  let companyId: string | null = co.id;
+  let companyMatchedBy: IntakeResult['companyMatchedBy'] = co.matchedBy;
+  const previousCompanyId = co.linkedMismatch;
 
   // Where the visitor came from, onto the contact's UTM fields, so GHL reports and workflows see the
   // campaign. Best-effort: attribution must never stop an intake.
@@ -577,5 +590,5 @@ export async function processIntake(sub: IntakeSubmission, opts: { apply: boolea
     await finish();
   }
 
-  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, written, skipped, tagged: tagFor(sub), opportunity, followUp, conversion };
+  return { ok: true, contactId, contactCreated: !existing, companyId, companyMatchedBy, previousCompanyId, written, skipped, tagged: tagFor(sub), opportunity, followUp, conversion };
 }
