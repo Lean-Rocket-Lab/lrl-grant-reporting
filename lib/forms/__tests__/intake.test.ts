@@ -115,7 +115,7 @@ describe('processIntake', () => {
     vi.mocked(getCatalog).mockResolvedValue(CATALOG);
     vi.mocked(createBusinessRecord).mockReset().mockResolvedValue({ id: 'newCo', coerced: { properties: { name: 'Analytical Engines' }, modifiers: {}, skipped: [] } } as any);
     vi.mocked(writeRecordFields).mockReset().mockResolvedValue({ written: ['business.annual_revenue'], skipped: [] });
-    vi.mocked(readRecordFields).mockReset().mockResolvedValue({ get: (k: string) => (k === 'annual_revenue' ? 10 : undefined) } as any);
+    vi.mocked(readRecordFields).mockReset().mockResolvedValue({ get: (k: string) => (k === 'annual_revenue' ? 10 : k === 'name' ? 'Analytical Engines LLC' : undefined) } as any);
     vi.mocked(addContactTags).mockReset();
     vi.mocked(setContactBusiness).mockReset();
     vi.mocked(setContactCustomFields).mockReset();
@@ -310,8 +310,38 @@ describe('processIntake', () => {
   it('matches an existing company by website domain and links the contact to it', async () => {
     const c = client({ companies: [{ id: 'coX', properties: { website: 'other.example' } }, { id: 'coE', properties: { website: 'http://engines.example/' } }] });
     const r = await processIntake(good(), { apply: true, client: c });
-    expect(r).toMatchObject({ companyId: 'coE', companyMatchedBy: 'domain' });
+    expect(r).toMatchObject({ companyId: 'coE', companyMatchedBy: 'website' });
     expect(setContactBusiness).toHaveBeenCalledWith('newContact', 'coE', c);
+  });
+
+  it('matches a company whose name is the same apart from LLC/punctuation, or one typo on a long name', async () => {
+    const c = client({ companies: [{ id: 'coA', properties: { name: 'Analytical Engine, Inc.' } }] });
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ companyId: 'coA', companyMatchedBy: 'name' });
+    expect(createBusinessRecord).not.toHaveBeenCalled();
+  });
+
+  it('prefers a website match over a name match', async () => {
+    const c = client({ companies: [{ id: 'coN', properties: { name: 'Analytical Engines' } }, { id: 'coW', properties: { name: 'AE', website: 'shop.engines.example' } }] });
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ companyId: 'coW', companyMatchedBy: 'website' });
+  });
+
+  it("returning client whose linked company is a different business gets a new company, not an overwrite", async () => {
+    vi.mocked(readRecordFields).mockResolvedValue({ get: (k: string) => (k === 'name' ? 'Babbage Bakery' : k === 'website' ? 'babbagebakes.com' : undefined) } as any);
+    const c = client({ contact: { id: 'ct1', businessId: 'bakery' }, companies: [{ id: 'bakery', properties: { name: 'Babbage Bakery', website: 'babbagebakes.com' } }] });
+    const r = await processIntake(good(), { apply: true, client: c });
+    expect(r).toMatchObject({ companyId: 'newCo', companyMatchedBy: 'created', previousCompanyId: 'bakery' });
+    expect(writeRecordFields).not.toHaveBeenCalled();
+    expect(setContactBusiness).toHaveBeenCalledWith('ct1', 'newCo', c);
+  });
+
+  it('returning client whose linked company changed its website slightly keeps that company', async () => {
+    vi.mocked(readRecordFields).mockResolvedValue({ get: (k: string) => (k === 'name' ? 'AE Labs' : k === 'website' ? 'www.analyticalengine.example' : undefined) } as any);
+    const c = client({ contact: { id: 'ct1', businessId: 'co1' } });
+    const r = await processIntake(good({ company: { ...good().company, website: 'analyticalengines.example' } }), { apply: true, client: c });
+    expect(r).toMatchObject({ companyId: 'co1', companyMatchedBy: 'contact' });
+    expect(r.previousCompanyId).toBeUndefined();
   });
 
   it('never matches on a free-mail or social domain', async () => {
